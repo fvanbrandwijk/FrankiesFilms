@@ -1,5 +1,6 @@
 package com.streamvault.feature.live.home
 
+import com.streamvault.domain.policy.matchesCatalogRegionQuery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamvault.player.di.AuxiliaryPlayerEngine
@@ -421,16 +422,12 @@ class HomeViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
-            preferencesRepository.liveTvCategoryFilters.collectLatest { filters ->
-                _uiState.update { state ->
-                    val activeFilter = state.activeCategoryFilter
-                        ?.takeIf { selected -> filters.any { it.equals(selected, ignoreCase = true) } }
-                        ?: filters.firstOrNull { it == state.categorySearchQuery }
-                    state.copy(
-                        savedCategoryFilters = filters,
-                        activeCategoryFilter = activeFilter
-                    )
-                }
+            combine(preferencesRepository.liveTvCategoryFilters, preferencesRepository.activeLiveTvCategoryFilter) { filters, stored ->
+                val choices = if (filters.any { it.equals("NL", ignoreCase = true) }) filters else listOf("NL") + filters
+                val selected = choices.firstOrNull { it.equals(stored, ignoreCase = true) }
+                choices to selected
+            }.collectLatest { (filters, selected) ->
+                _uiState.update { it.copy(savedCategoryFilters = filters, categorySearchQuery = selected.orEmpty(), activeCategoryFilter = selected) }
             }
         }
 
@@ -1029,10 +1026,12 @@ class HomeViewModel @Inject constructor(
                 activeCategoryFilter = if (shouldClear) null else filter
             )
         }
+        viewModelScope.launch { preferencesRepository.setActiveLiveTvCategoryFilter(_uiState.value.activeCategoryFilter) }
         syncChannelsWithCategoryFilter()
     }
 
     fun clearCategorySearchQuery() {
+        viewModelScope.launch { preferencesRepository.setActiveLiveTvCategoryFilter(null) }
         if (_uiState.value.isChannelReorderMode) return
         _uiState.update {
             it.copy(
@@ -1056,7 +1055,7 @@ class HomeViewModel @Inject constructor(
         }
         val query = state.categorySearchQuery
         val isHidden = query.isNotBlank() && state.categories.none { category ->
-            category.id == selected.id && category.name.contains(query, ignoreCase = true)
+            category.id == selected.id && matchesCatalogRegionQuery(category.name, query)
         }
         if (isHidden) {
             if (!selectedCategoryHiddenByFilter) {

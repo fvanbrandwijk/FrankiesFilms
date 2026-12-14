@@ -78,7 +78,12 @@ class PlayerPreparationCoordinator @Inject constructor(
         }
 
         var preparedStreamInfo = request.streamInfo
-        when (val pluginPrepareResult = streamPreparer.prepare(request.streamInfo)) {
+        val pluginPrepareResult = if (isLocalPlaybackUri(request.streamInfo.url)) {
+            DomainResult.Loading
+        } else {
+            streamPreparer.prepare(request.streamInfo)
+        }
+        when (pluginPrepareResult) {
             is DomainResult.Error -> {
                 return Result.Failure(
                     message = UiMessage.raw(pluginPrepareResult.message),

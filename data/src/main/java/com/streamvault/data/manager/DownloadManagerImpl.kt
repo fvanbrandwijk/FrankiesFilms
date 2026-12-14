@@ -131,7 +131,16 @@ class DownloadManagerImpl @Inject constructor(
                 treeUri = treeUri,
                 displayName = treeUri?.let(::downloadTreeDisplayName),
                 outputDirectory = null,
-                availableBytes = null,
+                availableBytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val volume = android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(treeUri ?: return@runCatching null)).substringBefore(':')
+                        val dir = if (volume == "primary") context.getExternalFilesDir(null)
+                            else context.getExternalFilesDirs(null).filterNotNull().firstOrNull {
+                                it.absolutePath.startsWith("/storage/$volume/", ignoreCase = true)
+                            }
+                        dir?.let { android.os.StatFs(it.absolutePath).availableBytes }
+                    }.getOrNull()
+                },
                 isWritable = !treeUri.isNullOrBlank()
             )
         }

@@ -145,6 +145,7 @@ fun DashboardScreen(
                 }
                 return@scaffold
             }
+            var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
             val orderedSections = rememberDashboardSections(uiState)
             val onContinueWatchingItemClick: (PlaybackHistory) -> Unit = { history ->
                 val rawSeriesId = history.seriesId ?: history.contentId
@@ -169,6 +170,53 @@ fun DashboardScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 28.dp)
             ) {
+                item(key = "frank_tabs") {
+                    Row(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        listOf("Nederland", "Mijn lijst", "Alles").forEachIndexed { index, label ->
+                            TvButton(onClick = { page = index }, colors = ButtonDefaults.colors(
+                                containerColor = if (page == index) Primary.copy(alpha = 0.60f) else SurfaceElevated,
+                                focusedContainerColor = Primary, contentColor = TextPrimary
+                            )) { Text(label) }
+                        }
+                    }
+                }
+                if (page == 1) {
+                    if (uiState.laterMovies.isEmpty()) item {
+                        Text("Kies bij een film ‘+ Mijn lijst’ om hem hier te bewaren.", modifier = Modifier.padding(24.dp))
+                    }
+                    uiState.laterMovies.chunked(24).forEachIndexed { i, list ->
+                        item { CategoryRow(title = if (i == 0) "Later kijken" else "Meer op mijn lijst", items = list, keySelector = { it.id }) {
+                            film -> MovieCard(movie = film, onClick = { onMovieClick(film) })
+                        } }
+                    }
+                    return@LazyColumn
+                }
+                if (page == 0) {
+                    val resume = uiState.continueWatching.filter { com.streamvault.domain.policy.isDutchCatalogCategory(it.title) }
+                    if (resume.isNotEmpty()) item { ContinueWatchingRow(items = resume, onItemClick = onContinueWatchingItemClick) }
+                    if (uiState.nlMovies.isNotEmpty()) item {
+                        CategoryRow(title = "Nieuw in Nederland · Films", items = uiState.nlMovies, keySelector = { it.id },
+                            onSeeAll = { onDestinationRequested(AppDestination.Movies) }) { film ->
+                            MovieCard(movie = film, onClick = { onMovieClick(film) })
+                        }
+                    }
+                    if (uiState.nlSeries.isNotEmpty()) item {
+                        CategoryRow(title = "Nederland · Series", items = uiState.nlSeries, keySelector = { it.id },
+                            onSeeAll = { onDestinationRequested(AppDestination.Series) }) { show ->
+                            SeriesCard(series = show, subtitle = show.releaseDate.orEmpty(), onClick = { onSeriesClick(show) })
+                        }
+                    }
+                    val saved = uiState.laterMovies.filter { com.streamvault.domain.policy.isDutchCatalogCategory(it.name) }
+                    if (saved.isNotEmpty()) item {
+                        CategoryRow(title = "Mijn lijst · Nederland", items = saved, keySelector = { it.id }) { film ->
+                            MovieCard(movie = film, onClick = { onMovieClick(film) })
+                        }
+                    }
+                    if (uiState.nlMovies.isEmpty() && uiState.nlSeries.isEmpty()) item {
+                        Text(if (uiState.isLoading) "Nederland laden…" else "Nog geen NL-categorieën gevonden. Bekijk ook Alles.", modifier = Modifier.padding(24.dp))
+                    }
+                    return@LazyColumn
+                }
                 item(key = "stremio_viewing") { stremioContent() }
                 if (uiState.isLoading && orderedSections.isEmpty()) {
                     item(key = "dashboard_loading") {

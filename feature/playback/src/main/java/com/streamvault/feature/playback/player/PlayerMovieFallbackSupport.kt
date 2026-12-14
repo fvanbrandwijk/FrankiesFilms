@@ -35,6 +35,7 @@ internal suspend fun PlayerViewModel.tryFallbackToAvcMovieVariant(
     requestVersion: Long,
     playbackUrl: String
 ): Boolean {
+    if (isLocalPlaybackUri(currentStreamUrl)) return false
     if (currentContentType != com.streamvault.domain.model.ContentType.MOVIE) return false
     if (currentProviderId <= 0L || currentContentId <= 0L) return false
     if (playerRecoveryCoordinator.retriedWithAvcMovieVariant) return false

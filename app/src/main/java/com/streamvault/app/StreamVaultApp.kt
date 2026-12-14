@@ -50,6 +50,7 @@ class StreamVaultApp : Application(), SingletonImageLoader.Factory {
 
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
+    @Inject lateinit var offlineExtras: Provider<OfflineExtras>
 
     private val imageOkHttpClient: OkHttpClient by lazy {
         okHttpClient.get().newBuilder()
@@ -87,6 +88,7 @@ class StreamVaultApp : Application(), SingletonImageLoader.Factory {
                 .filterIsInstance<DatabaseStartupState.Ready>()
                 .first()
             appStartupCoordinator.startProcessMaintenance()
+            offlineExtras.get().start()
         }
     }
 

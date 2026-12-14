@@ -1,5 +1,6 @@
-﻿package com.streamvault.feature.catalog.presentation.series
+package com.streamvault.feature.catalog.presentation.series
 
+import com.streamvault.domain.policy.matchesCatalogRegion
 import com.streamvault.feature.catalog.presentation.vod.sortedByVodTitle
 import android.content.Context
 import androidx.lifecycle.ViewModel
@@ -135,6 +136,7 @@ class SeriesViewModel @Inject constructor(
     private val _selectedCategoryLoadLimit = MutableStateFlow(VodBrowseDefaults.SELECTED_CATEGORY_PAGE_SIZE)
     private val _selectedLibraryFilterType = MutableStateFlow(LibraryFilterType.ALL)
     private val _selectedLibrarySortBy = MutableStateFlow(LibrarySortBy.LIBRARY)
+    private val _activeCategoryFilter = MutableStateFlow<String?>("NL")
     private val _previewBatchSize = MutableStateFlow(INITIAL_PREVIEW_BATCH_SIZE)
     private var activeProviderId: Long? = null
     private var remotePageRequestInFlight = false
@@ -163,6 +165,14 @@ class SeriesViewModel @Inject constructor(
     }
 
     init {
+        viewModelScope.launch {
+            preferencesRepository.activeSeriesCategoryFilter.collectLatest { stored ->
+                val filter = stored?.ifBlank { null }
+                _activeCategoryFilter.value = filter
+                _uiState.update { it.copy(activeCategoryFilter = filter) }
+            }
+        }
+
         observeFeaturedCard()
 
         viewModelScope.launch {
@@ -318,6 +328,13 @@ class SeriesViewModel @Inject constructor(
                             pinnedCategoryIds = pinnedCategoryIds,
                             categorySortMode = sortMode
                         )
+                    }.combine(_activeCategoryFilter) { dependencies, region ->
+                        if (region == null) dependencies else dependencies.copy(
+                            providerCategories = dependencies.providerCategories.filter { matchesCatalogRegion(it.name, region) },
+                            libraryCount = dependencies.providerCategories.filter { matchesCatalogRegion(it.name, region) }.sumOf { dependencies.providerCategoryCounts[it.id] ?: 0 },
+                            hiddenCategoryIds = dependencies.hiddenCategoryIds + dependencies.providerCategories
+                                .filterNot { matchesCatalogRegion(it.name, region) }.map { it.id }
+                        )
                     }.combine(searchQueryForBrowse) { dependencies, query ->
                         SeriesCatalogParams(
                             providerId = provider.id,
@@ -455,6 +472,9 @@ class SeriesViewModel @Inject constructor(
                         seriesRepository.getCategories(provider.id)
                     ) { counts, libraryCount, categories ->
                         Triple(counts, libraryCount, categories)
+                    }.combine(_activeCategoryFilter) { (counts, libraryCount, categories), region ->
+                        val visible = categories.filter { matchesCatalogRegion(it.name, region) }
+                        Triple(counts, if (region == null) libraryCount else visible.sumOf { counts[it.id] ?: 0 }, visible)
                     }
                 }
                 .collectLatest { (counts, libraryCount, categories) ->
@@ -502,6 +522,13 @@ class SeriesViewModel @Inject constructor(
                             history = history,
                             hiddenCategoryIds = hiddenCategoryIds
                         )
+                    }.combine(_activeCategoryFilter) { dependencies, region ->
+                        dependencies.copy(
+                            regionFilter = region,
+                            providerCategories = dependencies.providerCategories.filter { matchesCatalogRegion(it.name, region) },
+                            hiddenCategoryIds = dependencies.hiddenCategoryIds + dependencies.providerCategories
+                                .filterNot { matchesCatalogRegion(it.name, region) }.map { it.id }
+                        )
                     }.combine(
                         combine(traktAccount.state, traktWatchlist.state) { account, watchlist -> account to watchlist }
                     ) { dependencies, traktState ->
@@ -530,6 +557,7 @@ class SeriesViewModel @Inject constructor(
                     ) { dependencies, selection ->
                         SelectedSeriesCategoryRequest(
                             providerId = provider.id,
+                            regionFilter = dependencies.regionFilter,
                             selectedCategory = selection.selectedCategory,
                             selectedProviderCategoryItemCount = if (provider.type == ProviderType.STALKER_PORTAL) {
                                 dependencies.providerCategories.firstOrNull { it.id == selection.selectedCategory?.providerCategoryId }?.id
@@ -861,6 +889,13 @@ class SeriesViewModel @Inject constructor(
         setVodSearchQuery(query, _searchQuery, _uiState) { updatedQuery ->
             copy(searchQuery = updatedQuery)
         }
+    }
+
+    fun setCategoryQuickFilter(filter: String?) {
+        _previewBatchSize.value = INITIAL_PREVIEW_BATCH_SIZE
+        _activeCategoryFilter.value = filter
+        _uiState.update { it.copy(activeCategoryFilter = filter, selectedCategory = null, selectedCategoryItems = emptyList()) }
+        viewModelScope.launch { preferencesRepository.setActiveSeriesCategoryFilter(filter) }
     }
 
     fun resetPreviewRowsForScreenEntry() {
@@ -1491,6 +1526,18 @@ class SeriesViewModel @Inject constructor(
                 Triple(filteredItems.take(request.loadLimit), filteredItems.size, false)
             }
             VodBrowseDefaults.FULL_LIBRARY_CATEGORY -> {
+                if (request.regionFilter != null) {
+                    val pages = request.providerCategories.map { category ->
+                        seriesRepository.browseSeries(LibraryBrowseQuery(
+                            providerId = request.providerId, categoryId = category.id,
+                            sortBy = request.sortBy, filterBy = LibraryFilterBy(type = request.filterType),
+                            searchQuery = effectiveQuery, limit = request.loadLimit
+                        )).first()
+                    }
+                    val items = pages.flatMap { it.items }.distinctBy { it.id }
+                    val ordered = applyLocalBrowseToSeries(items, request.history, LibraryFilterType.ALL, request.sortBy, "")
+                    Triple(ordered.take(request.loadLimit), pages.sumOf { it.totalCount }, pages.any { it.hasMoreRemote })
+                } else {
                 val result = seriesRepository
                     .browseSeries(
                         LibraryBrowseQuery(
@@ -1508,6 +1555,7 @@ class SeriesViewModel @Inject constructor(
                     result.totalCount,
                     result.hasMoreRemote
                 )
+                }
             }
             VodBrowseDefaults.FAVORITES_CATEGORY -> {
                 val ids = request.allFavorites
@@ -1749,6 +1797,7 @@ private data class SeriesLibraryLensDependencies(
 )
 
 private data class SeriesCategorySelectionDependencies(
+    val regionFilter: String? = null,
     val allFavorites: List<com.streamvault.domain.model.Favorite>,
     val history: List<PlaybackHistory>,
     val customCategories: List<Category>,
@@ -1761,6 +1810,7 @@ private data class SeriesCategorySelectionDependencies(
 )
 
 private data class SelectedSeriesCategoryRequest(
+    val regionFilter: String?,
     val providerId: Long,
     val selectedCategory: VodCategoryKey?,
     val selectedProviderCategoryItemCount: Int,
@@ -1795,6 +1845,7 @@ private data class SelectedSeriesCategorySnapshot(
 )
 
 data class SeriesUiState(
+    val activeCategoryFilter: String? = "NL",
     /** Preview shelves keyed by category identity, never by display name. */
     val seriesByCategory: Map<VodCategoryKey, List<Series>> = emptyMap(),
     val categoryKeys: List<VodCategoryKey> = emptyList(),

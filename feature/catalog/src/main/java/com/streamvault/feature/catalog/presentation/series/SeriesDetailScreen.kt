@@ -65,6 +65,7 @@ import com.streamvault.feature.catalog.api.CatalogUiEvent
 import com.streamvault.feature.catalog.presentation.catalogMessageText
 import com.streamvault.feature.catalog.presentation.components.EpisodeRowCard
 import com.streamvault.feature.catalog.presentation.components.DetailActionButton
+import com.streamvault.feature.catalog.presentation.components.DownloadDetailActionButton
 import com.streamvault.feature.catalog.presentation.components.DetailBackButton
 import com.streamvault.feature.catalog.presentation.components.DetailFavoriteButton
 import com.streamvault.feature.catalog.presentation.components.DetailVariantButton
@@ -85,6 +86,7 @@ import com.streamvault.core.ui.design.BrowseColors as AppColors
 import com.streamvault.core.ui.localization.episodeDisplayName
 import com.streamvault.core.ui.design.LocalAppSpacing
 import com.streamvault.domain.model.Episode
+import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.ExternalRatings
 import com.streamvault.domain.model.Season
 import com.streamvault.domain.model.Series
@@ -156,6 +158,7 @@ fun SeriesDetailScreen(
 
     SeriesDetailContent(
         series = series,
+        episodeDownloads = uiState.episodeDownloads,
         selectedSeason = uiState.selectedSeason,
         resumeEpisode = uiState.resumeEpisode,
         unwatchedEpisodeCount = uiState.unwatchedEpisodeCount,
@@ -185,6 +188,8 @@ fun SeriesDetailScreen(
                 Result.Loading -> null
             }
         },
+        queuingSeason = uiState.queuingSeason,
+        onDownloadSeason = viewModel::downloadSeason,
         onDownloadEpisode = { episode ->
             viewModel.downloadEpisode(episode)
         },
@@ -235,6 +240,7 @@ private fun SeriesDetailsUnavailableContent(
 @Composable
 private fun SeriesDetailContent(
     series: Series,
+    episodeDownloads: Map<Long, DownloadItem>,
     selectedSeason: Season?,
     resumeEpisode: Episode?,
     unwatchedEpisodeCount: Int,
@@ -257,6 +263,8 @@ private fun SeriesDetailContent(
     onEpisodeClick: (Episode) -> Unit,
     onResumeClick: (Episode) -> Unit,
     onCopyEpisodeUrl: suspend (Episode) -> String?,
+    queuingSeason: Boolean,
+    onDownloadSeason: () -> Unit,
     onDownloadEpisode: (Episode) -> Unit,
     onCastResumeEpisode: () -> Unit,
     onCastEpisode: (Episode) -> Unit,
@@ -587,6 +595,19 @@ private fun SeriesDetailContent(
                                 seasonDisplayName(season.name, season.seasonNumber)
                             )
                         }
+                        item {
+                            val count = season.episodes.distinctBy { it.episodeNumber }.count { episode ->
+                                episodeDownloads.values.none { it.matchesActiveEpisode(episode, series.id) }
+                            }
+                            DetailActionButton(
+                                label = when {
+                                    queuingSeason -> "Seizoen in wachtrij zetten…"
+                                    count == 0 -> "✓ Seizoen al in downloads"
+                                    else -> "Seizoen downloaden ($count)"
+                                },
+                                onClick = onDownloadSeason, enabled = !queuingSeason && count > 0
+                            )
+                        }
                         val fallbackCover = series.posterUrl ?: series.backdropUrl
                         items(visibleEpisodes, key = {
                             it.slot()?.let { slot -> "episode/" + slot.seasonNumber + "/" + slot.episodeNumber }
@@ -595,6 +616,7 @@ private fun SeriesDetailContent(
                             Column(verticalArrangement = Arrangement.spacedBy(LocalAppSpacing.current.xs)) {
                                 EpisodeItem(
                                     episode = episode,
+                            download = episodeDownloads[episode.id],
                                     fallbackImageUrl = fallbackCover,
                                     onClick = { onEpisodeClick(episode) },
                                     onCopyUrl = { copyEpisodeUrl(episode) },
@@ -819,6 +841,7 @@ fun SeasonChip(
 @Composable
 fun EpisodeItem(
     episode: Episode,
+    download: DownloadItem? = null,
     fallbackImageUrl: String? = null,
     onClick: () -> Unit,
     onCopyUrl: () -> Unit,
@@ -852,7 +875,7 @@ fun EpisodeItem(
             modifier = Modifier.width(140.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            DetailActionButton(stringResource(R.string.download_button_label), onDownload,
+            DownloadDetailActionButton(download = download, onClick = onDownload,
                 modifier = Modifier.fillMaxWidth(), compact = true)
             DetailActionButton(stringResource(R.string.stream_url_copy), onCopyUrl,
                 modifier = Modifier.fillMaxWidth(), compact = true)

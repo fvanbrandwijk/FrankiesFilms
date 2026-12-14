@@ -118,6 +118,11 @@
   <string name="dashboard_warning_title">Aanbieder heeft aandacht nodig</string>
   <string name="dashboard_watch_live">Kijk live</string>
   <string name="download_button_label">Download</string>
+  <string name="download_button_pending">Wachten…</string>
+  <string name="download_button_downloading">Downloaden…</string>
+  <string name="download_button_progress">Download %1$d%%</string>
+  <string name="download_button_paused">Gepauzeerd</string>
+  <string name="download_button_completed">Gedownload</string>
   <string name="download_error_no_url">Stream-URL voor download kon niet worden gevonden</string>
   <string name="download_failed">Download mislukt: %1$s</string>
   <string name="download_started">Download gestart</string>

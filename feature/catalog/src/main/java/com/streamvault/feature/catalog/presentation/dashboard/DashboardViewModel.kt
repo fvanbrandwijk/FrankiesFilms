@@ -247,6 +247,41 @@ class DashboardViewModel @Inject constructor(
         liveProviderIds: List<Long>,
         combinedProfileId: Long?
     ): Flow<DashboardUiState> {
+        val nlMovies = combine(
+            movieRepository.getCategories(provider.id),
+            preferencesRepository.getHiddenCategoryIds(provider.id, ContentType.MOVIE),
+            preferencesRepository.parentalControlLevel
+        ) { categories, hidden, level ->
+            categories.partition { it.id !in hidden && !shouldHideVodCategoryFromHome(it, level) &&
+                com.streamvault.domain.policy.isDutchCatalogCategory(it.name) }
+        }.distinctUntilChanged().flatMapLatest { (allowed, excluded) ->
+            val ids = allowed.map { it.id }.toSet()
+            if (ids.isEmpty()) flowOf(emptyList()) else
+                movieRepository.getFreshPreviewExcludingHiddenCategories(provider.id, excluded.map { it.id }.toSet(), 48)
+                    .combine(preferencesRepository.parentalControlLevel) { items, level ->
+                        items.filter { it.categoryId in ids && !shouldHideVodFromHome(it, level) }.distinctBy { it.id }.take(24)
+                    }
+        }
+        val nlSeries = combine(
+            seriesRepository.getCategories(provider.id),
+            preferencesRepository.getHiddenCategoryIds(provider.id, ContentType.SERIES),
+            preferencesRepository.parentalControlLevel
+        ) { categories, hidden, level ->
+            categories.partition { it.id !in hidden && !shouldHideVodCategoryFromHome(it, level) &&
+                com.streamvault.domain.policy.isDutchCatalogCategory(it.name) }
+        }.distinctUntilChanged().flatMapLatest { (allowed, excluded) ->
+            val ids = allowed.map { it.id }.toSet()
+            if (ids.isEmpty()) flowOf(emptyList()) else
+                seriesRepository.getFreshPreviewExcludingHiddenCategories(provider.id, excluded.map { it.id }.toSet(), 48)
+                    .combine(preferencesRepository.parentalControlLevel) { items, level ->
+                        items.filter { it.categoryId in ids && !shouldHideVodFromHome(it, level) }.distinctBy { it.id }.take(24)
+                    }
+        }
+        val later = preferencesRepository.laterMovies(provider.id).distinctUntilChanged()
+            .flatMapLatest(::loadMoviesByOrderedIds)
+            .combine(preferencesRepository.parentalControlLevel) { items, level ->
+                items.filter { it.providerId == provider.id && !shouldHideVodFromHome(it, level) }
+            }
         val movieShelf = preferencesRepository.getHiddenCategoryIds(provider.id, ContentType.MOVIE)
             .flatMapLatest { hiddenCategoryIds ->
                 combine(
@@ -497,7 +532,9 @@ class DashboardViewModel @Inject constructor(
                 updateNotice = snapshot.updateNotice,
                 isLoading = false
             )
-        }
+        }.combine(nlMovies.onStart { emit(emptyList()) }) { state, list -> state.copy(nlMovies = list) }
+            .combine(nlSeries.onStart { emit(emptyList()) }) { state, list -> state.copy(nlSeries = list) }
+            .combine(later.onStart { emit(emptyList()) }) { state, list -> state.copy(laterMovies = list) }
     }
 
     private fun observeFavoriteChannels(providerIds: List<Long>): Flow<List<Channel>> =
@@ -987,6 +1024,9 @@ private data class DashboardSnapshot(
 )
 
 data class DashboardUiState(
+    val laterMovies: List<Movie> = emptyList(),
+    val nlMovies: List<Movie> = emptyList(),
+    val nlSeries: List<Series> = emptyList(),
     val provider: Provider? = null,
     val homeDashboardShelves: List<AppHomeDashboardShelf> = AppHomeDashboardShelf.defaultOrder,
     val favoriteChannels: List<Channel> = emptyList(),

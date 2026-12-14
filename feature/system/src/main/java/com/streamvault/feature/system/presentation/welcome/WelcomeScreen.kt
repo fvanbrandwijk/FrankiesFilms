@@ -249,7 +249,7 @@ private fun WelcomeLoadingCard(
             val pillLabel = if (representativeProgress != null) {
                 stringResource(sectionLabelRes(representativeProgress.section))
             } else {
-                stringResource(R.string.app_name)
+                stringResource(R.string.app_brand_name)
             }
             val pillColor = if (representativeProgress != null) {
                 sectionColor(representativeProgress.section)
@@ -332,7 +332,7 @@ private fun WelcomeStartCard(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             StatusPill(
-                label = stringResource(R.string.app_name),
+                label = stringResource(R.string.app_brand_name),
                 containerColor = AppColors.BrandMuted
             )
             Text(

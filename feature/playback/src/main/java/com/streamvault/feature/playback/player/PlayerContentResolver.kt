@@ -110,6 +110,16 @@ internal suspend fun resolvePlayerPlaybackStreamInfo(
     seriesRepository: SeriesRepository,
     playerPlaybackResolver: PlayerPlaybackResolver
 ): PlayerPlaybackStreamResolution {
+    if (isLocalPlaybackUri(logicalUrl)) {
+        return PlayerPlaybackStreamResolution(
+            streamInfo = StreamInfo(
+                url = logicalUrl,
+                title = currentTitle,
+                streamType = StreamType.PROGRESSIVE,
+                playbackContentKind = PlaybackContentKind.ON_DEMAND
+            )
+        )
+    }
     var fallbackStreamId: Long? = null
     var fallbackContainerExtension: String? = null
 
@@ -277,3 +287,6 @@ private fun livePlaybackIdentityOrNull(
 
 private fun ContentType.toPlaybackContentKind(): PlaybackContentKind =
     if (this == ContentType.LIVE) PlaybackContentKind.LIVE else PlaybackContentKind.ON_DEMAND
+
+internal fun isLocalPlaybackUri(url: String): Boolean =
+    url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)

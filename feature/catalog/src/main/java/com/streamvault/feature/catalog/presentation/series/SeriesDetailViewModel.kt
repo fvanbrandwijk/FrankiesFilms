@@ -17,6 +17,7 @@ import com.streamvault.feature.catalog.navigation.CatalogRoutePatterns
 import com.streamvault.data.preferences.PreferencesRepository
 import com.streamvault.domain.model.ContentType
 import com.streamvault.domain.model.DownloadContentType
+import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.DownloadRequest
 import com.streamvault.domain.model.Episode
 import com.streamvault.domain.model.titleOrCode
@@ -106,10 +107,12 @@ class SeriesDetailViewModel @Inject constructor(
     private var providerDetailJob: Job? = null
     private var unwatchedCountJob: Job? = null
     private var activeProviderId: Long? = null
+    private var observedDownloads: List<DownloadItem> = emptyList()
     private var groupedEpisodesJob: Job? = null
     private val detailsByVersion = mutableMapOf<Long, Series>()
 
     init {
+        observeDownloads()
         observeCastPlaybackEvents()
         observeTraktWatchlist()
         observeTraktRatings()
@@ -135,6 +138,27 @@ class SeriesDetailViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun observeDownloads() {
+        viewModelScope.launch {
+            downloadManager.observeAllDownloads().collect { downloads ->
+                observedDownloads = downloads
+                _uiState.update { state ->
+                    state.copy(episodeDownloads = downloadsForSeries(state.series))
+                }
+            }
+        }
+    }
+
+    private fun downloadsForSeries(series: Series?): Map<Long, DownloadItem> {
+        if (series == null) return emptyMap()
+        return observedDownloads
+            .asSequence()
+            .filter { it.contentType == DownloadContentType.SERIES_EPISODE }
+            .filter { it.providerId == series.providerId && (it.seriesId == series.id || it.seriesId in detailsByVersion.keys) }
+            .groupBy { it.contentId }
+            .mapValues { (_, downloads) -> downloads.maxBy { it.createdAt } }
     }
 
     private fun observeTraktWatchlist() {
@@ -222,6 +246,7 @@ class SeriesDetailViewModel @Inject constructor(
                             series = series.copy(isFavorite = isFavoriteDeferred.await()),
                             selectedSeason = defaultSeason(series.seasons, selectedSeasonNumber, resumeEpisode),
                             resumeEpisode = resumeEpisode,
+                    episodeDownloads = downloadsForSeries(series),
                             error = null,
                             detailsUnavailable = false
                         )
@@ -478,40 +503,62 @@ class SeriesDetailViewModel @Inject constructor(
         _uiState.update { it.copy(selectedSeason = season) }
     }
 
-    fun downloadEpisode(episode: Episode) {
+    @Inject lateinit var queueScope: kotlinx.coroutines.CoroutineScope
+    private val queuing = mutableSetOf<Long>()
+
+    fun downloadSeason() {
+        val state = _uiState.value
+        val season = state.selectedSeason ?: return
+        enqueueEpisodes(season.episodes.distinctBy { it.episodeNumber }, true)
+    }
+
+    fun downloadEpisode(episode: Episode) = enqueueEpisodes(listOf(episode), false)
+
+    private fun enqueueEpisodes(episodes: List<Episode>, seasonBatch: Boolean) {
         val series = _uiState.value.series ?: return
-        viewModelScope.launch {
-            val resolvedUrl = resolveCopyStreamUrl(episode)
-            when (resolvedUrl) {
-                is Result.Success -> {
-                    val request = DownloadRequest(
-                        providerId = episode.providerId,
-                        contentType = DownloadContentType.SERIES_EPISODE,
-                        contentId = episode.id,
-                        contentName = episode.titleOrCode(),
-                        streamUrl = resolvedUrl.data,
-                        sourceStreamUrl = episode.streamUrl,
-                        sourceStreamId = episode.episodeId.takeIf { it > 0L } ?: episode.id,
-                        containerExtension = episode.containerExtension,
-                        posterUrl = episode.coverUrl,
-                        seriesId = episode.seriesId.takeIf { it > 0 } ?: series.id,
-                        seasonNumber = episode.seasonNumber,
-                        episodeNumber = episode.episodeNumber
-                    )
-                    val result = downloadManager.enqueueDownload(request)
-                    when (result) {
-                        is Result.Success -> {
-                            downloadStarter.startDownload(result.data.id)
-                            _uiEvents.emit(CatalogUiEvent.ShowMessage(CatalogMessage.DownloadStarted))
+        val pending = episodes.filter { episode ->
+            observedDownloads.none { it.matchesActiveEpisode(episode, series.id) } && queuing.add(episode.id)
+        }
+        if (pending.isEmpty()) return
+        // Keep queuing the selected season when the user leaves this detail page.
+        val scope = if (seasonBatch && ::queueScope.isInitialized) queueScope else viewModelScope
+        scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            var failed = false
+            if (seasonBatch) _uiState.update { it.copy(queuingSeason = true) }
+            try {
+                for (episode in pending) {
+                    try {
+                        if (seasonBatch && downloadManager.observeAllDownloads().first()
+                                .any { it.matchesActiveEpisode(episode, series.id) }) continue
+                        val resolvedUrl = resolveCopyStreamUrl(episode)
+                        if (resolvedUrl !is Result.Success) {
+                            failed = true
+                            continue
                         }
-                        is Result.Error ->
-                            _uiEvents.emit(CatalogUiEvent.ShowMessage(CatalogMessage.DownloadFailed))
-                        Result.Loading -> Unit
-                    }
+                        val request = DownloadRequest(
+                            providerId = episode.providerId,
+                            contentType = DownloadContentType.SERIES_EPISODE,
+                            contentId = episode.id,
+                            contentName = episode.titleOrCode(),
+                            streamUrl = resolvedUrl.data,
+                            sourceStreamUrl = episode.streamUrl,
+                            sourceStreamId = episode.episodeId.takeIf { it > 0L } ?: episode.id,
+                            containerExtension = episode.containerExtension,
+                            posterUrl = episode.coverUrl,
+                            seriesId = episode.seriesId.takeIf { it > 0 } ?: series.id,
+                            seasonNumber = episode.seasonNumber,
+                            episodeNumber = episode.episodeNumber
+                        )
+                        val result = downloadManager.enqueueDownload(request)
+                        if (result is Result.Success) downloadStarter.startDownload(result.data.id)
+                        else failed = true
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { failed = true }
                 }
-                is Result.Error ->
-                    _uiEvents.emit(CatalogUiEvent.ShowMessage(CatalogMessage.DownloadUrlUnavailable))
-                Result.Loading -> Unit
+                _uiEvents.emit(CatalogUiEvent.ShowMessage(if (failed) CatalogMessage.DownloadFailed else CatalogMessage.DownloadStarted))
+            } finally {
+                queuing.removeAll(pending.map { it.id }.toSet())
+                if (seasonBatch) _uiState.update { it.copy(queuingSeason = false) }
             }
         }
     }
@@ -648,9 +695,18 @@ internal fun dedupeSeasons(seasons: List<Season>): List<Season> {
     }
 }
 
+internal fun DownloadItem.matchesActiveEpisode(episode: Episode, fallbackSeries: Long): Boolean =
+    contentType == DownloadContentType.SERIES_EPISODE && providerId == episode.providerId &&
+        status != com.streamvault.domain.model.DownloadStatus.CANCELLED &&
+        status != com.streamvault.domain.model.DownloadStatus.FAILED &&
+        (contentId == episode.id || (seriesId == (episode.seriesId.takeIf { it > 0 } ?: fallbackSeries) &&
+            seasonNumber == episode.seasonNumber && episodeNumber == episode.episodeNumber))
+
 data class SeriesDetailUiState(
+    val queuingSeason: Boolean = false,
     val isLoading: Boolean = false,
     val series: Series? = null,
+    val episodeDownloads: Map<Long, DownloadItem> = emptyMap(),
     val selectedSeason: Season? = null,
     val resumeEpisode: Episode? = null,
     val unwatchedEpisodeCount: Int = 0,

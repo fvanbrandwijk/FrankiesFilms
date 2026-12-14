@@ -102,6 +102,7 @@ class OpenSubtitlesSessionStore @Inject constructor(
                 ?: run {
                     prefs.remove(KEY_REMAINING_DOWNLOADS)
                     prefs.remove(KEY_REMAINING_RESET_AT)
+                    Unit
                 }
             session.level?.takeIf { it.isNotBlank() }?.let { prefs[KEY_LEVEL] = it }
             prefs[KEY_VIP] = session.vip

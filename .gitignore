@@ -92,3 +92,11 @@ final_narrow_*.log
 gradle_*_test*.log
 gradle_*_rerun.log
 /live-channel-*.log
+
+# Local-only signing material and exports
+*.p12
+*.jks
+*.keystore
+*.apk
+.env*
+*.db

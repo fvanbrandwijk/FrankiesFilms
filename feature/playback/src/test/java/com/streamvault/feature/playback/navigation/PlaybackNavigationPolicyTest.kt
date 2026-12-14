@@ -108,6 +108,14 @@ class PlaybackNavigationPolicyTest {
     }
 
     @Test
+    fun `download completion returns to downloads even with a catalog identity`() {
+        val request = PlayerNavigationRequest("content://downloads/movie", "Downloaded movie",
+            contentType = "MOVIE", internalId = 42, providerId = 7,
+            returnDestination = AppDestination.Downloads)
+        assertThat(playbackCompletionDestination(request)).isEqualTo(AppDestination.Downloads)
+    }
+
+    @Test
     fun `completion with no known destination allows the existing back-stack fallback`() {
         val request = PlayerNavigationRequest("file:///fixture.mp4", "Fixture", contentType = "MOVIE")
         assertThat(playbackCompletionDestination(request)).isNull()

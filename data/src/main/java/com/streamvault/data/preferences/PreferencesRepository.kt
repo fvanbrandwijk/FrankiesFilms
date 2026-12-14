@@ -2291,6 +2291,26 @@ class PreferencesRepository @Inject constructor(
         }
     }
 
+    // Missing means first launch (NL); empty means an explicit Worldwide choice.
+    val activeMoviesCategoryFilter: Flow<String?> = context.dataStore.data.map {
+        it[stringPreferencesKey("active_movies_category_filter")] ?: "NL"
+    }
+    val activeSeriesCategoryFilter: Flow<String?> = context.dataStore.data.map {
+        it[stringPreferencesKey("active_series_category_filter")] ?: "NL"
+    }
+    val activeLiveTvCategoryFilter: Flow<String?> = context.dataStore.data.map {
+        it[stringPreferencesKey("active_live_tv_category_filter")] ?: "NL"
+    }
+    suspend fun setActiveMoviesCategoryFilter(filter: String?) {
+        context.dataStore.edit { it[stringPreferencesKey("active_movies_category_filter")] = filter.orEmpty() }
+    }
+    suspend fun setActiveSeriesCategoryFilter(filter: String?) {
+        context.dataStore.edit { it[stringPreferencesKey("active_series_category_filter")] = filter.orEmpty() }
+    }
+    suspend fun setActiveLiveTvCategoryFilter(filter: String?) {
+        context.dataStore.edit { it[stringPreferencesKey("active_live_tv_category_filter")] = filter.orEmpty() }
+    }
+
     override val liveTvCategoryFilters: Flow<List<String>> = context.dataStore.data.map { preferences ->
         preferences[PreferencesKeys.LIVE_TV_CATEGORY_FILTERS]
             ?.split('\n')
@@ -2942,6 +2962,20 @@ class PreferencesRepository @Inject constructor(
         if (eventId.isBlank()) return
         context.dataStore.edit { preferences ->
             preferences.remove(stringPreferencesKey(sportsEventChannelPickKeyName(eventId)))
+        }
+    }
+
+    fun laterMovies(provider: Long): Flow<List<Long>> =
+        context.dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("later_movies_$provider")].orEmpty()
+                .split(',').mapNotNull { it.toLongOrNull() }
+        }
+
+    suspend fun toggleLaterMovie(provider: Long, id: Long) {
+        val key = stringPreferencesKey("later_movies_$provider")
+        context.dataStore.edit { prefs ->
+            val ids = prefs[key].orEmpty().split(',').mapNotNull { it.toLongOrNull() }
+            prefs[key] = (if (id in ids) ids - id else listOf(id) + ids).joinToString(",")
         }
     }
 

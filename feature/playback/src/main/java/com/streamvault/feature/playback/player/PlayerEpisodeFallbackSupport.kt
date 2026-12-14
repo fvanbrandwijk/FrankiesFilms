@@ -135,6 +135,7 @@ internal suspend fun PlayerViewModel.tryFallbackToAvcEpisodeVariant(
     requestVersion: Long,
     playbackUrl: String
 ): EpisodeFallbackResult {
+    if (isLocalPlaybackUri(currentStreamUrl)) return EpisodeFallbackResult.NotEligible
     if (currentContentType != ContentType.SERIES_EPISODE || !isActivePlaybackSession(requestVersion, playbackUrl)) return EpisodeFallbackResult.NotEligible
     val logicalIdentity = episodeRecoveryIdentity(currentStreamUrl, playbackUrl)
     val series = currentSeries.value ?: return EpisodeFallbackResult.NotEligible

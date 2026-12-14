@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name" translatable="false">FrankiesFilms</string>
+    <string name="app_brand_name" translatable="false">FrankiesFilms</string>
+    <bool name="leak_canary_add_launcher_icon">false</bool>
+</resources>

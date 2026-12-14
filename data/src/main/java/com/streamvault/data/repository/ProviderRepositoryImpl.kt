@@ -557,7 +557,15 @@ class ProviderRepositoryImpl @Inject constructor(
             if (collision != null && collision.id != id) {
                 return Result.error("A provider with this server URL and username already exists.")
             }
-            loadLegacyProvider(id)
+            // A user-supplied replacement password must be able to repair a provider whose
+            // previous credential belongs to an unavailable Android Keystore key. The public
+            // projection retains all non-secret settings without decrypting that old value.
+            if (password.isNotBlank()) {
+                observationStreams.providers.first().firstOrNull { it.id == id }
+                    ?: loadLegacyProvider(id)
+            } else {
+                loadLegacyProvider(id)
+            }
         } else {
             findProviderByConfigurationIdentity(XtreamConfig(resolvedServerUrl, normalizedUsername, ""))
                 ?.let { loadLegacyProvider(it.id) }
@@ -570,8 +578,7 @@ class ProviderRepositoryImpl @Inject constructor(
             return Result.error(e.message ?: CredentialDecryptionException.MESSAGE, e)
         }
         val candidateGeneration = existingProvider
-            ?.let { providerCapabilityResolver.snapshot(it.id)?.configurationGeneration }
-            ?.plus(1L)
+            ?.let { (providerSnapshotDao.getConfig(it.id)?.configurationGeneration ?: 0L) + 1L }
             ?: 1L
         val provider = when (val resolution = typedProviderClientFactory.xtream(
             ProviderSnapshot(
@@ -625,6 +632,26 @@ class ProviderRepositoryImpl @Inject constructor(
                         lastSyncedAt = 0,
                         createdAt = existingProvider.createdAt
                     )
+                    // An explicit replacement password is a repair action. If the committed
+                    // credential belongs to an unavailable Android Keystore key, replace that
+                    // unreadable snapshot before the catalog sync starts so the sync cannot fall
+                    // back to the stale credential and stale catalog.
+                    if (password.isNotBlank()) {
+                        val stored = providerSnapshotDao.getConfig(existingProvider.id)
+                        val credentialReadable = stored != null && runCatching {
+                            providerConfigurationCodec.decode(stored.type, stored.encryptedConfigJson)
+                        }.isSuccess
+                        if (!credentialReadable) {
+                            transactionRunner.inTransaction {
+                                persistTypedSnapshot(
+                                    existingProvider.id,
+                                    updated,
+                                    stored?.configurationGeneration
+                                )
+                                providerDao.update(updated.toSecureEntity())
+                            }
+                        }
+                    }
                     InitialOnboardingTarget(
                         providerData = updated.copy(password = ""),
                         providerForSync = updated,

@@ -85,11 +85,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.streamvault.app"
+        applicationId = "com.streamvault.app.frankiesfilms"
         minSdk = 25
         targetSdk = 36
-        versionCode = 30
-        versionName = "1.2.8"
+        versionCode = 32
+        versionName = "1.2.8.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TRAKT_CLIENT_ID", buildStringLiteral(traktClientId))
         buildConfigField("String", "TRAKT_REDIRECT_URI", buildStringLiteral(traktRedirectUri))
@@ -134,8 +134,8 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = if (xtreamSyncBenchmark) ".syncbenchmark" else ".debug"
-            versionNameSuffix = "-debug"
+            applicationIdSuffix = if (xtreamSyncBenchmark) ".syncbenchmark" else ".nl"
+            versionNameSuffix = ""
             buildConfigField("String", "XTREAM_DEV_SERVER", "\"${localProp("xtream.dev.server")}\"")
             buildConfigField("String", "XTREAM_DEV_USERNAME", "\"${localProp("xtream.dev.username")}\"")
             buildConfigField("String", "XTREAM_DEV_PASSWORD", "\"${localProp("xtream.dev.password")}\"")

@@ -228,6 +228,15 @@ internal fun PlayerViewModel.downloadExternalSubtitle(subtitleId: String) {
 }
 
 internal suspend fun PlayerViewModel.restoreRememberedOpenSubtitle() {
+    if (isLocalPlaybackUri(currentStreamUrl) && activeVodTrackPreferences?.subtitle?.externalSubtitleDownloadId == null) {
+        val url = currentStreamUrl
+        val id = appContext.getSharedPreferences("frank_offline", 0).getString(url, null)
+        val file = id?.let { downloadExternalSubtitleUseCase.cachedSubtitleFile(it) }
+        if (file != null && url == currentStreamUrl) {
+            playerEngine.addExternalSubtitle(Uri.fromFile(file), "nl", "Nederlands", subtitleSource = SubtitleTrackSource.ONLINE)
+            return
+        }
+    }
     if (currentContentType != ContentType.MOVIE && currentContentType != ContentType.VOD) return
     val preference = activeVodTrackPreferences?.subtitle ?: return
     val downloadId = preference.externalSubtitleDownloadId ?: return

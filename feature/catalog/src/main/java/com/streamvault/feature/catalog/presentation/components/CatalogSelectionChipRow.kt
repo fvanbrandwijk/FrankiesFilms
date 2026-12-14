@@ -1,5 +1,7 @@
 ﻿package com.streamvault.feature.catalog.presentation.components
 
+import androidx.compose.foundation.layout.sizeIn
+import com.streamvault.core.ui.design.LocalAppSpacing
 import androidx.compose.ui.graphics.Color
 import com.streamvault.core.ui.design.BrowseColors
 import com.streamvault.core.ui.design.selectableFocusBorder
@@ -59,10 +61,12 @@ fun ChipRowSection(
     chipHorizontalPadding: Int = 16,
     supportingTextStyle: TextStyle = MaterialTheme.typography.bodySmall,
     supportingTextMaxLines: Int = Int.MAX_VALUE,
-    firstItemFocusRequester: FocusRequester? = null
+    firstItemFocusRequester: FocusRequester? = null,
+    regionalControls: Boolean = false
 ) {
     if (chips.isEmpty()) return
     val sounds = rememberTvInteractionSounds()
+    val spacing = LocalAppSpacing.current
 
     Column(
         modifier = modifier
@@ -104,6 +108,7 @@ fun ChipRowSection(
                         chip.onClick()
                     },
                     modifier = Modifier
+                        .then(if (regionalControls) Modifier.sizeIn(minWidth = spacing.channelListMinTouchTarget, minHeight = spacing.channelListMinTouchTarget) else Modifier)
                         .then(
                             if (index == 0 && firstItemFocusRequester != null) {
                                 Modifier.focusRequester(firstItemFocusRequester)
@@ -135,7 +140,7 @@ fun ChipRowSection(
                     ),
                     shape = ClickableSurfaceDefaults.shape(BrowseShapes.Control),
                     border = selectableFocusBorder(BrowseShapes.Control),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = if (regionalControls) 1.02f else 1f)
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = chipHorizontalPadding.dp, vertical = 10.dp),
@@ -171,7 +176,8 @@ fun SelectionChipRow(
     onChipSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp)
+    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp),
+    regionalControls: Boolean = false
 ) {
     ChipRowSection(
         title = title,
@@ -186,7 +192,8 @@ fun SelectionChipRow(
         },
         selectedKey = selectedKey,
         modifier = modifier,
-        contentPadding = contentPadding
+        contentPadding = contentPadding,
+        regionalControls = regionalControls
     )
 }
 

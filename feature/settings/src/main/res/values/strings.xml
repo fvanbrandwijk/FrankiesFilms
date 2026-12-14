@@ -763,6 +763,9 @@
     <string name="settings_build_verification_unofficial">Unofficial build</string>
     <string name="settings_build_verification_unavailable">Verification unavailable</string>
     <string name="settings_developed_by">Developed by</string>
+    <string name="frankies_credits" translatable="false">Based on StreamVault by David Nashash (Davidona)</string>
+    <string name="frankies_original" translatable="false">https://github.com/Davidona/StreamVault-IPTV</string>
+    <string name="frankies_support" translatable="false">https://ko-fi.com/davidona</string>
     <string name="settings_developer_name">David Nashash</string>
     <string name="settings_github">GitHub</string>
     <string name="settings_github_url">https://github.com/Davidona</string>

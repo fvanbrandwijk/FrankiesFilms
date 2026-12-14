@@ -2,12 +2,16 @@ package com.streamvault.feature.system.presentation.downloads
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.DocumentsContract
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.streamvault.core.navigation.AppDestination
+import com.streamvault.core.navigation.PlayerNavigationRequest
+import com.streamvault.domain.model.ContentType
+import com.streamvault.domain.model.DownloadContentType
+import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.feature.system.R
 import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.Result
@@ -59,23 +63,26 @@ class DownloadsViewModel @Inject constructor(
         refreshTorrentCacheStatus()
     }
 
-    /**
-     * Returns an [Intent] for playing the downloaded file at [item]'s [DownloadItem.outputUri],
-     * or null if no activity can handle playback.
-     */
-    fun playDownload(item: DownloadItem): Intent? {
-        val uri = item.outputUri ?: return null
-        downloadManager.onPlaybackStopped()
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(uri), "video/*")
-            flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+    fun playDownload(item: DownloadItem): PlayerNavigationRequest? {
+        if (item.status != DownloadStatus.COMPLETED) return null
+        val uri = item.outputUri?.takeIf(String::isNotBlank) ?: return null
+        val contentType = when (item.contentType) {
+            DownloadContentType.MOVIE -> ContentType.MOVIE
+            DownloadContentType.SERIES_EPISODE -> ContentType.SERIES_EPISODE
         }
-        val pm = application.packageManager
-        return if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-            intent
-        } else {
-            null
-        }
+        return PlayerNavigationRequest(
+            streamUrl = uri,
+            title = item.contentName,
+            internalId = item.contentId,
+            providerId = item.providerId,
+            contentType = contentType.name,
+            artworkUrl = item.posterUrl,
+            seriesId = item.seriesId,
+            seasonNumber = item.seasonNumber,
+            episodeNumber = item.episodeNumber,
+            episodeId = item.contentId.takeIf { contentType == ContentType.SERIES_EPISODE },
+            returnDestination = AppDestination.Downloads
+        )
     }
 
     /**

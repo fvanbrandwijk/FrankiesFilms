@@ -17,6 +17,7 @@
     <string name="plugins_refresh_configuration">Refresh</string>
     <string name="plugins_save_configuration">Save</string>
   <string name="app_name">StreamVault</string>
+  <string name="app_brand_name" translatable="false">FrankiesFilms</string>
   <string name="welcome_setup_provider">Setup Provider</string>
   <string name="welcome_setup_later">Set up later</string>
   <string name="welcome_dont_ask_again">Don’t ask me again</string>

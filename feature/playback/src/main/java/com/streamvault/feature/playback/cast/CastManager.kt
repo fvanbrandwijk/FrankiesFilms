@@ -10,9 +10,11 @@ import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaTrack
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.streamvault.feature.playback.api.CastMediaRequest
 import com.streamvault.feature.playback.api.CastUrlRewriter
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -41,6 +43,11 @@ class CastManager @Inject constructor(
     private var initialized = false
     private var pendingRequest: CastMediaRequest? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var observedRemoteMediaClient: RemoteMediaClient? = null
+    private val remoteMediaCallback = object : RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() = ensureDefaultAudioTrack(observedRemoteMediaClient)
+        override fun onMetadataUpdated() = ensureDefaultAudioTrack(observedRemoteMediaClient)
+    }
 
     private val sessionManagerListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) {
@@ -49,6 +56,7 @@ class CastManager @Inject constructor(
 
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             _connectionState.value = CastConnectionState.CONNECTED
+            attachRemoteMediaClient(session)
             loadPendingRequest(session)
         }
 
@@ -69,6 +77,7 @@ class CastManager @Inject constructor(
         override fun onSessionEnded(session: CastSession, error: Int) {
             _connectionState.value = CastConnectionState.DISCONNECTED
             pendingRequest = null
+            detachRemoteMediaClient()
         }
 
         override fun onSessionResuming(session: CastSession, sessionId: String) {
@@ -77,6 +86,7 @@ class CastManager @Inject constructor(
 
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             _connectionState.value = CastConnectionState.CONNECTED
+            attachRemoteMediaClient(session)
             loadPendingRequest(session)
         }
 
@@ -103,6 +113,9 @@ class CastManager @Inject constructor(
             castContext = resolvedContext
             resolvedContext.sessionManager.addSessionManagerListener(sessionManagerListener, CastSession::class.java)
             _connectionState.value = currentConnectionState(resolvedContext)
+            resolvedContext.sessionManager.currentCastSession
+                ?.takeIf { it.isConnected }
+                ?.let(::attachRemoteMediaClient)
         }.onFailure { throwable ->
             _connectionState.value = CastConnectionState.UNAVAILABLE
             Log.w(TAG, "Google Cast is unavailable on this device", throwable)
@@ -149,6 +162,7 @@ class CastManager @Inject constructor(
         pendingRequest = null
         castContext?.sessionManager?.endCurrentSession(true)
         _connectionState.value = CastConnectionState.DISCONNECTED
+        detachRemoteMediaClient()
     }
 
     fun onRouteChooserClosed() {
@@ -172,6 +186,7 @@ class CastManager @Inject constructor(
             _playbackEvents.tryEmit(CastPlaybackEvent.ReceiverUnavailable(request.title))
             return false
         }
+        attachRemoteMediaClient(session)
         val metadataType = if (request.isLive) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE
         val metadata = MediaMetadata(metadataType).apply {
             putString(MediaMetadata.KEY_TITLE, request.title)
@@ -197,6 +212,7 @@ class CastManager @Inject constructor(
                 .build()
         ).setResultCallback { result ->
             if (result.status.isSuccess) {
+                ensureDefaultAudioTrack(remoteMediaClient)
                 _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadSucceeded(request.title))
             } else {
                 Log.w(TAG, "Cast media load failed: ${result.status.statusCode}")
@@ -209,6 +225,38 @@ class CastManager @Inject constructor(
             }
         }
         return true
+    }
+
+    private fun attachRemoteMediaClient(session: CastSession) {
+        val client = session.remoteMediaClient ?: return
+        if (observedRemoteMediaClient === client) {
+            ensureDefaultAudioTrack(client)
+            return
+        }
+        detachRemoteMediaClient()
+        observedRemoteMediaClient = client
+        client.registerCallback(remoteMediaCallback)
+        ensureDefaultAudioTrack(client)
+    }
+
+    private fun detachRemoteMediaClient() {
+        observedRemoteMediaClient?.unregisterCallback(remoteMediaCallback)
+        observedRemoteMediaClient = null
+    }
+
+    /**
+     * The default Cast receiver can expose audio as a selectable track without activating it.
+     * Keep existing subtitle selections and activate the first audio track when none is active.
+     */
+    private fun ensureDefaultAudioTrack(client: RemoteMediaClient?) {
+        client ?: return
+        val tracks = client.mediaInfo?.mediaTracks.orEmpty()
+        val audioIds = tracks.filter { it.type == MediaTrack.TYPE_AUDIO }.map { it.id }
+        if (audioIds.isEmpty()) return
+        val activeIds = (client.mediaStatus?.activeTrackIds ?: longArrayOf()).toMutableList()
+        if (activeIds.any { it in audioIds }) return
+        activeIds += audioIds.first()
+        client.setActiveMediaTracks(activeIds.distinct().toLongArray())
     }
 
     private fun currentConnectionState(castContext: CastContext): CastConnectionState {

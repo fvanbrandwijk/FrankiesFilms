@@ -69,6 +69,7 @@ import com.streamvault.core.ui.image.rememberCrossfadeImageModel
 import com.streamvault.core.ui.design.BrowseColors as AppColors
 import com.streamvault.core.ui.design.requestFocusSafely
 import com.streamvault.core.navigation.AppDestination
+import com.streamvault.core.navigation.PlayerNavigationRequest
 import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.feature.system.api.SystemScaffoldContent
@@ -78,11 +79,11 @@ import com.streamvault.core.ui.components.dialogs.PremiumDialogFooterButton
 @Composable
 fun DownloadsScreen(
     scaffold: SystemScaffoldContent,
+    onOpenPlayer: (PlayerNavigationRequest) -> Unit,
     viewModel: DownloadsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(viewModel::onFolderSelected)
@@ -107,7 +108,7 @@ fun DownloadsScreen(
             uiState = uiState,
             scaffold = scaffold,
             onChangeFolder = { folderPicker.launch(null) },
-            onOpen = { download -> viewModel.playDownload(download)?.let(context::startActivity) },
+            onOpen = { download -> viewModel.playDownload(download)?.let(onOpenPlayer) },
             onResume = viewModel::resumeDownload,
             onDelete = viewModel::showDeleteConfirm,
             onConfirmDelete = viewModel::confirmDelete,
@@ -181,9 +182,12 @@ internal fun DownloadsContent(
                     Text(text = stringResource(R.string.download_folder_change))
                 }
                 Text(
-                    text = downloadFolderLabel,
+                    text = downloadFolderLabel + (uiState.storageConfig.availableBytes?.let { bytes ->
+                        val gb = "%.1f".format(bytes / 1e9)
+                        if (bytes < 10_000_000_000L) "   •   Bijna vol! Nog $gb GB vrij" else "   •   $gb GB vrij"
+                    } ?: ""),
                     style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextTertiary,
+                    color = if ((uiState.storageConfig.availableBytes ?: Long.MAX_VALUE) < 10_000_000_000L) Color(0xFFFFB454) else AppColors.TextTertiary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.End,

@@ -37,6 +37,7 @@ internal fun safePlayerNavigationRequest(request: PlayerNavigationRequest?): Pla
 /** Keep an existing detail route, or reconstruct it for direct catalog/history playback. */
 internal fun playbackCompletionDestination(request: PlayerNavigationRequest): AppDestination? {
     val origin = request.returnDestination
+    if (origin == AppDestination.Downloads) return origin
     if (origin is AppDestination.MovieDetail || origin is AppDestination.SeriesDetail) return origin
     if (request.stremioPlaybackReference != null) return origin
     return when (request.contentType.uppercase()) {

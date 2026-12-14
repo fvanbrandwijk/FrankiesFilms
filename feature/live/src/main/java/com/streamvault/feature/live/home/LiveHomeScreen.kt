@@ -1,5 +1,6 @@
 package com.streamvault.feature.live.home
 
+import com.streamvault.domain.policy.matchesCatalogRegionQuery
 import com.streamvault.core.ui.layout.isPortraitLayout
 
 import com.streamvault.core.ui.design.browsePanel
@@ -435,8 +436,7 @@ fun LiveHomeScreen(
                     uiState.categories
                         .asSequence()
                         .filter {
-                            uiState.categorySearchQuery.isEmpty() ||
-                                it.name.contains(uiState.categorySearchQuery, ignoreCase = true)
+                            matchesCatalogRegionQuery(it.name, uiState.categorySearchQuery)
                         }
                         .toList()
                 }

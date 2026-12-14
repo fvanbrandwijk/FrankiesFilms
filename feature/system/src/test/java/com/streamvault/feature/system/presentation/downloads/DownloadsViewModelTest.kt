@@ -2,16 +2,16 @@ package com.streamvault.feature.system.presentation.downloads
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import com.google.common.truth.Truth.assertThat
+import com.streamvault.core.navigation.AppDestination
 import com.streamvault.feature.system.R
 import com.streamvault.domain.model.DownloadContentType
 import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.DownloadRequest
+import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.domain.model.DownloadStorageConfig
 import com.streamvault.domain.model.Result
 import com.streamvault.domain.model.TorrentCacheClearResult
@@ -86,38 +86,31 @@ class DownloadsViewModelTest {
     }
 
     @Test
-    fun missingOutputUriReturnsNullWithoutStoppingPlayback() {
-        val manager = RecordingDownloadManager()
-        val viewModel = createViewModel(manager)
+    fun completedDownloadWithoutOutputCannotBePlayed() {
+        val viewModel = createViewModel(RecordingDownloadManager())
 
-        val result = viewModel.playDownload(downloadFixture("missing-output"))
+        val result = viewModel.playDownload(
+            downloadFixture("missing-output").copy(status = DownloadStatus.COMPLETED)
+        )
 
         assertThat(result).isNull()
-        assertThat(manager.playbackStoppedCount).isEqualTo(0)
     }
 
     @Test
-    fun resolvablePlaybackStopsManagerBeforeResolvingIntent() {
-        val manager = RecordingDownloadManager()
-        val application = mock<Context>()
-        val packageManager = mock<PackageManager>()
-        whenever(application.packageManager).thenReturn(packageManager)
-        whenever(
-            packageManager.resolveActivity(any(), eq(PackageManager.MATCH_DEFAULT_ONLY))
-        ).thenAnswer {
-            manager.events += "resolve"
-            ResolveInfo()
-        }
-        val viewModel = createViewModel(manager, application)
-
-        val intent = viewModel.playDownload(
-            downloadFixture("playable").copy(outputUri = "content://downloads/movie")
+    fun completedDownloadOpensLocalFileWithOriginalMovieIdentity() {
+        val viewModel = createViewModel(RecordingDownloadManager())
+        val item = downloadFixture("playable").copy(
+            outputUri = "content://downloads/movie",
+            status = DownloadStatus.COMPLETED
         )
 
-        assertThat(intent?.action).isEqualTo(Intent.ACTION_VIEW)
-        assertThat(intent?.type).isEqualTo("video/*")
-        assertThat(intent?.flags).isEqualTo(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        assertThat(manager.events).containsExactly("stopped", "resolve").inOrder()
+        val request = viewModel.playDownload(item)
+
+        assertThat(request?.streamUrl).isEqualTo(item.outputUri)
+        assertThat(request?.providerId).isEqualTo(item.providerId)
+        assertThat(request?.internalId).isEqualTo(item.contentId)
+        assertThat(request?.contentType).isEqualTo("MOVIE")
+        assertThat(request?.returnDestination).isEqualTo(AppDestination.Downloads)
     }
 
     @Test
@@ -256,8 +249,6 @@ class DownloadsViewModelTest {
         private val downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
         private val storage = MutableStateFlow(DownloadStorageConfig())
         val deletedIds = mutableListOf<String>()
-        var playbackStoppedCount = 0
-        val events = mutableListOf<String>()
         val resumedIds = mutableListOf<String>()
         val storageUpdates = mutableListOf<Pair<String?, String?>>()
         var resumeResult: Result<Unit> = Result.Success(Unit)
@@ -283,10 +274,7 @@ class DownloadsViewModelTest {
 
         override fun onPlaybackStarted() = Unit
 
-        override fun onPlaybackStopped() {
-            playbackStoppedCount++
-            events += "stopped"
-        }
+        override fun onPlaybackStopped() = Unit
 
         override suspend fun deleteDownload(id: String): Result<Unit> {
             deletedIds += id

@@ -35,7 +35,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.tv.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -957,6 +960,10 @@ private fun PlayerLiveInfo(
                 color = Color.White.copy(alpha = 0.68f)
             )
         }
+        PlayerFullscreenCastButton(
+            isCastConnected = isCastConnected,
+            onClick = if (isCastConnected) onStopCasting else onCast
+        )
     }
 
     Spacer(modifier = Modifier.height(16.dp))
@@ -1202,6 +1209,11 @@ private fun PlayerVodInfo(
             style = MaterialTheme.typography.bodyMedium,
             color = Color.White.copy(alpha = 0.82f),
             maxLines = 1
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        PlayerFullscreenCastButton(
+            isCastConnected = isCastConnected,
+            onClick = if (isCastConnected) onStopCasting else onCast
         )
     }
 
@@ -1509,6 +1521,35 @@ private fun PlayerQuickSettingsButton(
                 horizontal = if (compact) 12.dp else 14.dp,
                 vertical = if (compact) 7.dp else 9.dp
             )
+        )
+    }
+}
+
+@Composable
+private fun PlayerFullscreenCastButton(
+    isCastConnected: Boolean,
+    onClick: () -> Unit
+) {
+    val description = stringResource(
+        if (isCastConnected) R.string.player_stop_casting else R.string.player_cast
+    )
+    TvIconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(52.dp)
+            .semantics { contentDescription = description },
+        colors = IconButtonDefaults.colors(
+            containerColor = Color.Black.copy(alpha = 0.32f),
+            contentColor = Color.White,
+            focusedContainerColor = Primary,
+            focusedContentColor = Color.White
+        ),
+        scale = IconButtonDefaults.scale(focusedScale = 1.08f)
+    ) {
+        Icon(
+            imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+            contentDescription = null,
+            modifier = Modifier.size(28.dp)
         )
     }
 }

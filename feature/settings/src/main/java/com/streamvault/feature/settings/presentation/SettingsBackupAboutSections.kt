@@ -560,7 +560,7 @@ public fun LazyListScope.settingsAboutSection(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SettingsRow(label = stringResource(R.string.settings_build), value = stringResource(R.string.settings_build_desc))
             SettingsRow(label = stringResource(R.string.settings_build_verification), value = buildVerificationLabel)
-            SettingsRow(label = stringResource(R.string.settings_developed_by), value = stringResource(R.string.settings_developer_name))
+            SettingsRow(label = stringResource(R.string.settings_developed_by), value = stringResource(R.string.frankies_credits))
             ClickableSettingsRow(
                 label = stringResource(R.string.settings_privacy_policy),
                 value = "",
@@ -569,8 +569,8 @@ public fun LazyListScope.settingsAboutSection(
             )
             ClickableSettingsRow(
                 label = stringResource(R.string.settings_github),
-                value = stringResource(R.string.settings_github_url),
-                onClick = { onOpenUri(context.getString(R.string.settings_github_url)) }
+                value = stringResource(R.string.frankies_original),
+                onClick = { onOpenUri(context.getString(R.string.frankies_original)) }
             ,
                 modifier = if (targetItemId == "about.github") targetFocusModifier else Modifier,)
             ClickableSettingsRow(
@@ -581,8 +581,8 @@ public fun LazyListScope.settingsAboutSection(
             )
             ClickableSettingsRow(
                 label = stringResource(R.string.settings_donate),
-                value = stringResource(R.string.settings_donate_url),
-                onClick = { onOpenUri(context.getString(R.string.settings_donate_url)) }
+                value = stringResource(R.string.frankies_support),
+                onClick = { onOpenUri(context.getString(R.string.frankies_support)) }
             ,
                 modifier = if (targetItemId == "about.donate") targetFocusModifier else Modifier,)
             ClickableSettingsRow(

@@ -1,4 +1,4 @@
-﻿package com.streamvault.feature.catalog.presentation.movies
+package com.streamvault.feature.catalog.presentation.movies
 
 import com.streamvault.core.ui.design.BrowseColors
 import androidx.activity.compose.BackHandler
@@ -113,7 +113,19 @@ fun MoviesScreen(
     LaunchedEffect(viewModel) {
         viewModel.resetPreviewRowsForScreenEntry()
     }
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val rawUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val allowedCategoryIds = rawUiState.providerCategories.mapTo(hashSetOf()) { it.id }
+    val regionalPreview = rawUiState.moviesByCategory.values.flatten()
+        .filter { it.categoryId in allowedCategoryIds }.distinctBy { it.id }
+    val uiState = if (rawUiState.activeCategoryFilter == null) rawUiState else rawUiState.copy(
+        libraryLensRows = rawUiState.libraryLensRows.mapValues { (_, items) -> items.filter { it.categoryId in allowedCategoryIds } } + mapOf(
+            MovieLibraryLens.FRESH to regionalPreview.sortedByDescending { it.addedAt }.take(18),
+            MovieLibraryLens.TOP_RATED to regionalPreview.sortedByDescending { it.rating }.take(18)
+        ),
+        continueWatching = emptyList(),
+        featured = null,
+        moviesByCategory = rawUiState.moviesByCategory.mapValues { (_, items) -> items.filter { it.categoryId in allowedCategoryIds } }
+    )
     val snackbarHostState = remember { SnackbarHostState() }
     val initialContentFocusRequester = remember { FocusRequester() }
     VodSelectedCategoryFocus(
@@ -177,6 +189,20 @@ fun MoviesScreen(
             true,
             false
         ) {
+        Column(Modifier.fillMaxSize()) {
+            if (uiState.hasProviders && !uiState.isReorderMode) {
+                SelectionChipRow(
+                    title = stringResource(R.string.vod_region_filter_title),
+                    regionalControls = true,
+                    chips = listOf(
+                        SelectionChip("NL", stringResource(R.string.vod_region_nl)),
+                        SelectionChip("WORLD", stringResource(R.string.vod_region_worldwide))
+                    ),
+                    selectedKey = uiState.activeCategoryFilter ?: "NL",
+                    onChipSelected = viewModel::setCategoryQuickFilter
+                )
+            }
+            Box(Modifier.weight(1f)) {
         if (uiState.isReorderMode && uiState.reorderCategory != null) {
             ReorderTopBar(
                 categoryName = uiState.reorderCategory!!.name,
@@ -277,6 +303,8 @@ fun MoviesScreen(
                 onToggleCategoryPinned = viewModel::toggleCategoryPinned,
                 initialFocusRequester = initialContentFocusRequester
             )
+        }
+        }
         }
         }
         }
