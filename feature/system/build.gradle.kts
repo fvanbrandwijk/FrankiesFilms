@@ -156,6 +156,11 @@ tasks.named("check") {
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     dependsOn(verifyFeatureSystemBoundary)
+    // Resolve Robolectric's Android runtime from the canonical Maven Central endpoint.
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }
 
 dependencies {
