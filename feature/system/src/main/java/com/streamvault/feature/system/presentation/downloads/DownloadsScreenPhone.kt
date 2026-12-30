@@ -56,6 +56,7 @@ import com.streamvault.core.ui.interaction.TvClickableSurface
 import com.streamvault.core.ui.interaction.TvIconButton
 import com.streamvault.core.ui.interaction.TvSecondaryButton
 import com.streamvault.domain.model.DownloadItem
+import com.streamvault.domain.model.isImportedFile
 import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.domain.model.TorrentCacheStatus
 import com.streamvault.feature.system.R
@@ -174,8 +175,8 @@ internal fun DownloadsPhoneContent(
                     )
                 )
             }
-            // The existing confirmation dialog follows, as on the television screen.
-            add(
+            // Shared existing files are not owned by this app and cannot be deleted here.
+            if (!item.isImportedFile) add(
                 AppSheetAction(
                     label = stringResource(R.string.download_delete),
                     icon = Icons.Filled.Delete,

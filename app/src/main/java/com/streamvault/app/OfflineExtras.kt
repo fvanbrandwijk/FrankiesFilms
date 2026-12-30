@@ -30,7 +30,7 @@ class OfflineExtras @Inject constructor(
                 }
         }
         downloads.observeAllDownloads().map { rows ->
-            rows.filter { it.status == DownloadStatus.COMPLETED && (it.completedAt ?: 0L) >= since }
+            rows.filter { !it.isImportedFile && it.status == DownloadStatus.COMPLETED && (it.completedAt ?: 0L) >= since }
         }.distinctUntilChanged().conflate().collect { rows ->
             for (row in rows) {
                 val uri = row.outputUri ?: continue

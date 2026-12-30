@@ -2126,9 +2126,17 @@ class PlayerViewModel @Inject constructor(
                             episodeNumber = currentEpisodeNumber
                         )
                     } else null
+                    val localPrefs = if (
+                        currentContentId == com.streamvault.domain.model.IMPORTED_LOCAL_PLAYBACK_ID &&
+                        currentProviderId == -1L && playbackLogicalUrl.startsWith("content://")
+                    ) appContext.getSharedPreferences(
+                        com.streamvault.domain.model.LOCAL_DOWNLOAD_PROGRESS_PREFS, Context.MODE_PRIVATE
+                    ) else null
+                    val localDuration = localPrefs?.getLong("duration:" + playbackLogicalUrl, 0L)
+                    val localPosition = localPrefs?.getLong("position:" + playbackLogicalUrl, 0L)
                     val resumePosition = stremioHistory?.takeUnless { it.watched }?.resumePositionMs
-                        ?: providerHistory?.resumePositionMs
-                    val resumeDuration = stremioHistory?.totalDurationMs ?: providerHistory?.totalDurationMs
+                        ?: providerHistory?.resumePositionMs ?: localPosition
+                    val resumeDuration = stremioHistory?.totalDurationMs ?: providerHistory?.totalDurationMs ?: localDuration
                     if (isActivePlaybackSession(requestVersion, playbackLogicalUrl)) {
                         when (val action = playbackResumeAction(startMode, resumePosition, resumeDuration)) {
                             PlaybackResumeAction.None -> Unit

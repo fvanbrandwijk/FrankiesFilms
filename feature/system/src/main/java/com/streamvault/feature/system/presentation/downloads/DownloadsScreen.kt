@@ -72,6 +72,7 @@ import com.streamvault.core.ui.design.LocalAppSpacing
 import com.streamvault.core.navigation.AppDestination
 import com.streamvault.core.navigation.PlayerNavigationRequest
 import com.streamvault.domain.model.DownloadItem
+import com.streamvault.domain.model.isImportedFile
 import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.feature.system.api.SystemScaffoldContent
 import com.streamvault.core.ui.components.dialogs.PremiumDialog
@@ -649,7 +650,7 @@ private fun DownloadCard(
                         Text(text = stringResource(R.string.download_resume))
                     }
                 }
-                TvTertiaryButton(onClick = onDeleteClick) {
+                if (!download.isImportedFile) TvTertiaryButton(onClick = onDeleteClick) {
                     Text(text = stringResource(R.string.download_delete))
                 }
             }

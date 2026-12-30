@@ -96,3 +96,35 @@ data class DownloadStorageConfig(
     val availableBytes: Long? = null,
     val isWritable: Boolean = false
 )
+
+
+/** Imported files are references to user-owned files, never files managed by the transfer queue. */
+const val IMPORTED_DOWNLOAD_PREFIX = "local-import:"
+const val IMPORTED_LOCAL_PLAYBACK_ID = -2L
+const val LOCAL_DOWNLOAD_PROGRESS_PREFS = "local_download_watch_progress"
+
+val DownloadItem.isImportedFile: Boolean get() = id.startsWith(IMPORTED_DOWNLOAD_PREFIX)
+
+data class ExistingVideoName(
+    val title: String,
+    val extension: String,
+    val seriesName: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null
+)
+
+/** Only recognize real video extensions, not sidecars, partial transfers or hidden files. */
+fun existingVideoName(filename: String): ExistingVideoName? {
+    if (filename.startsWith(".")) return null
+    val extension = filename.substringAfterLast('.', "").lowercase()
+    if (extension !in setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "3gp")) return null
+    val title = filename.substringBeforeLast('.').trim().takeIf { it.isNotEmpty() } ?: return null
+    val match = Regex("""(?i)\bS(\d{1,3})E(\d{1,4})\b""").find(title)
+    val series = match?.let { title.substring(0, it.range.first).trimEnd(' ', '-', '.', '_').takeIf(String::isNotBlank) }
+    return ExistingVideoName(title, extension, series,
+        match?.groupValues?.get(1)?.toIntOrNull(), match?.groupValues?.get(2)?.toIntOrNull())
+}
+
+/** Position is stored separately from network/provider history and keyed by the SAF document URI. */
+fun localDownloadProgressFraction(positionMs: Long, durationMs: Long): Float =
+    if (durationMs <= 0L) 0f else (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()

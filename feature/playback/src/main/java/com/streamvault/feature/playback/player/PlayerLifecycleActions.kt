@@ -3,6 +3,8 @@ package com.streamvault.feature.playback.player
 import androidx.lifecycle.viewModelScope
 import com.streamvault.domain.model.ContentType
 import com.streamvault.domain.model.StreamInfo
+import com.streamvault.domain.model.IMPORTED_LOCAL_PLAYBACK_ID
+import com.streamvault.domain.model.LOCAL_DOWNLOAD_PROGRESS_PREFS
 import com.streamvault.player.PlaybackState
 import com.streamvault.player.PlayerEngine
 import kotlinx.coroutines.FlowPreview
@@ -111,10 +113,29 @@ internal fun PlayerViewModel.playIfForeground() {
     }
 }
 
+private data class ImportedPosition(val uri: String, val position: Long, val duration: Long)
+
+private fun PlayerViewModel.importedPosition(): ImportedPosition? {
+    if (currentContentId != IMPORTED_LOCAL_PLAYBACK_ID || currentProviderId != -1L ||
+        !currentStreamUrl.startsWith("content://") || resumePrompt.value.show) return null
+    val position = playerEngine.currentPosition.value
+    val duration = playerEngine.duration.value
+    if (position <= 0L || duration <= 0L) return null
+    return ImportedPosition(currentStreamUrl, position.coerceAtMost(duration), duration)
+}
+
+private suspend fun PlayerViewModel.saveImportedPosition(position: ImportedPosition) {
+    if (playbackHistoryCoordinator.isIncognitoModeEnabled()) return
+    appContext.getSharedPreferences(LOCAL_DOWNLOAD_PROGRESS_PREFS, android.content.Context.MODE_PRIVATE)
+        .edit().putLong("position:" + position.uri, position.position)
+        .putLong("duration:" + position.uri, position.duration).apply()
+}
+
 /** Captures the old content before prepare mutates the shared playback context. */
 internal fun PlayerViewModel.queueContentSwitchProgressFlush(): Job? {
     if (currentContentType == ContentType.LIVE) return null
     if (!isEngineMediaForCurrentContent(readySideEffectsRequestVersion, prepareRequestVersion)) return null
+    importedPosition()?.let { position -> return viewModelScope.launch { saveImportedPosition(position) } }
     // Autoplay marks the episode watched right before switching; don't save it back as in progress.
     val coveredByCompletion = isSwitchSaveCoveredByCompletion(
         completion = persistedCompletion,
@@ -169,6 +190,7 @@ internal fun PlayerViewModel.queueForcedProgressFlush(): Job? {
             playbackHistoryCoordinator.requestImmediateProgressUpload()
         }
     }
+    importedPosition()?.let { position -> return viewModelScope.launch { saveImportedPosition(position) } }
     val stremioHistory = buildStremioPlaybackHistorySnapshot(
         playerEngine.currentPosition.value,
         playerEngine.duration.value
@@ -212,6 +234,7 @@ internal fun PlayerViewModel.startProgressTracking() {
 
 internal suspend fun PlayerViewModel.persistPlaybackProgress() {
     if (!isEngineMediaForCurrentContent(readySideEffectsRequestVersion, prepareRequestVersion)) return
+    importedPosition()?.let { saveImportedPosition(it); return }
     val pos = playerEngine.currentPosition.value
     val dur = playerEngine.duration.value
 

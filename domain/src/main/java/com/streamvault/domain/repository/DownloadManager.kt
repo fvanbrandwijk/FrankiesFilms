@@ -77,6 +77,9 @@ interface DownloadManager {
      */
     suspend fun deleteDownload(id: String): Result<Unit>
 
+    /** Index existing videos without copying, moving or deleting the files. */
+    suspend fun importExistingDownloads(treeUri: String): Result<Int> = Result.success(0)
+
     /**
      * Update the download storage configuration.
      */

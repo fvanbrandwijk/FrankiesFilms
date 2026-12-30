@@ -121,6 +121,60 @@ class DownloadsViewModelTest {
     }
 
     @Test
+    fun existingVideoNamesRecognizeMoviesAndEpisodesButNotSidecars() {
+        val episode = com.streamvault.domain.model.existingVideoName("NL Show (2026) - S01E02 - Episode 2.mkv")!!
+        assertThat(episode.seriesName).isEqualTo("NL Show (2026)")
+        assertThat(episode.season).isEqualTo(1)
+        assertThat(episode.episode).isEqualTo(2)
+        assertThat(com.streamvault.domain.model.existingVideoName("Movie.MP4")?.extension).isEqualTo("mp4")
+        assertThat(com.streamvault.domain.model.existingVideoName("movie.mkv.part")).isNull()
+        assertThat(com.streamvault.domain.model.existingVideoName("movie.srt")).isNull()
+        assertThat(com.streamvault.domain.model.existingVideoName(".hidden.mp4")).isNull()
+    }
+
+    @Test
+    fun importedVideoHasLocalPlaybackIdentityAndCannotBeDeleted() = runTest {
+        val manager = RecordingDownloadManager()
+        val viewModel = createViewModel(manager)
+        val item = downloadFixture("local-import:sample").copy(
+            status = DownloadStatus.COMPLETED, sourceType = DownloadSourceType.DIRECT_URL,
+            outputUri = "content://downloads/movie", providerId = -1L
+        )
+        val request = viewModel.playbackRequest(item)!!
+        assertThat(request.internalId).isEqualTo(com.streamvault.domain.model.IMPORTED_LOCAL_PLAYBACK_ID)
+        assertThat(request.providerId).isNull()
+        assertThat(request.streamUrl).isEqualTo(item.outputUri)
+        viewModel.showDeleteConfirm(item)
+        viewModel.deleteDownload(item)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.deleteConfirmItem).isNull()
+        assertThat(manager.deletedIds).isEmpty()
+        assertThat(com.streamvault.domain.model.localDownloadProgressFraction(25_000, 100_000)).isEqualTo(0.25f)
+    }
+
+    @Test
+    fun importedVideoShowsLocalWatchProgress() = runTest {
+        val item = downloadFixture("local-import:sample").copy(
+            status = DownloadStatus.COMPLETED, sourceType = DownloadSourceType.DIRECT_URL,
+            outputUri = "content://downloads/movie"
+        )
+        val manager = RecordingDownloadManager().apply { downloads.value = listOf(item) }
+        val application = mock<Context>()
+        val prefs = mock<android.content.SharedPreferences>()
+        whenever(application.getSharedPreferences(com.streamvault.domain.model.LOCAL_DOWNLOAD_PROGRESS_PREFS, Context.MODE_PRIVATE))
+            .thenReturn(prefs)
+        whenever(prefs.getLong("position:content://downloads/movie", 0L)).thenReturn(25_000L)
+        whenever(prefs.getLong("duration:content://downloads/movie", 0L)).thenReturn(100_000L)
+        val viewModel = createViewModel(manager, application)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.watchProgressByDownloadId).containsEntry(item.id, 0.25f)
+        whenever(prefs.getLong("position:content://downloads/movie", 0L)).thenReturn(50_000L)
+        viewModel.refreshWatchProgress()
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.watchProgressByDownloadId).containsEntry(item.id, 0.5f)
+    }
+
+    @Test
     fun addonDownloadPlaysItsFileWithoutACatalogIdentity() {
         val viewModel = createViewModel(RecordingDownloadManager())
 

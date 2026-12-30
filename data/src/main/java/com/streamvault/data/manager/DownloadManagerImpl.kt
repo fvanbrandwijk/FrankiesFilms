@@ -25,6 +25,9 @@ import com.streamvault.domain.model.DownloadRequest
 import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.domain.model.DownloadSourceType
 import com.streamvault.domain.model.DownloadStorageConfig
+import com.streamvault.domain.model.IMPORTED_DOWNLOAD_PREFIX
+import com.streamvault.domain.model.IMPORTED_LOCAL_PLAYBACK_ID
+import com.streamvault.domain.model.existingVideoName
 import com.streamvault.domain.model.Result
 import com.streamvault.domain.manager.TorrentDownloadStreamResolver
 import com.streamvault.domain.repository.DownloadManager
@@ -51,6 +54,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -88,6 +92,7 @@ class DownloadManagerImpl @Inject constructor(
     private val pendingLeftoverOutputBasenames = ConcurrentHashMap.newKeySet<String>()
     private val schedulerMutex = Mutex()
     private val recoveryMutex = Mutex()
+    private val importMutex = Mutex()
     private val transferStateMachine = DownloadTransferStateMachine(maxRetries = MAX_RETRIES)
     private val transferCopier = DownloadTransferCopier()
     private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -271,6 +276,10 @@ class DownloadManagerImpl @Inject constructor(
             activeCalls.remove(id)?.cancel()
             activeJobs.remove(id)?.cancelAndJoin()
             val entity = downloadDao.getByIdOnce(id)
+            // Files imported from a shared SD card are not owned by this app.
+            if (entity?.id?.startsWith(IMPORTED_DOWNLOAD_PREFIX) == true) {
+                throw IOException("Imported files are protected")
+            }
             entity?.let { deleteOutput(it) }
             downloadDao.deleteById(id)
             entity?.let { deleteLeftoverOutputs(it) }
@@ -299,6 +308,68 @@ class DownloadManagerImpl @Inject constructor(
             onFailure = { Result.error("Failed to update download folder", it) }
         )
     }
+
+    override suspend fun importExistingDownloads(treeUri: String): Result<Int> = runSuspendCatching {
+        withContext(Dispatchers.IO) {
+            importMutex.withLock {
+                val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUri))
+                    ?.takeIf { it.isDirectory && it.canRead() }
+                    ?: throw IOException("Selected folder is unavailable")
+                fun documentKey(uri: Uri): String = try {
+                    uri.authority.orEmpty() + ":" + android.provider.DocumentsContract.getDocumentId(uri)
+                } catch (_: IllegalArgumentException) { uri.toString() }
+                val known = downloadDao.getAll().first().mapNotNull { row ->
+                    row.outputUri?.let { documentKey(Uri.parse(it)) }
+                }.toMutableSet()
+                val visited = mutableSetOf<String>()
+                val folders = java.util.ArrayDeque<DocumentFile>()
+                folders.add(root)
+                var count = 0
+                while (folders.isNotEmpty()) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val folder = folders.removeFirst()
+                    if (!visited.add(documentKey(folder.uri))) continue
+                    for (file in folder.listFiles()) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        if (file.isDirectory) {
+                            folders.add(file)
+                            continue
+                        }
+                        val name = file.name?.let(::existingVideoName) ?: continue
+                        if (!file.isFile || !file.canRead()) continue
+                        val size = file.length()
+                        if (size <= 0L) continue
+                        val key = documentKey(file.uri)
+                        if (!known.add(key)) continue
+                        val id = IMPORTED_DOWNLOAD_PREFIX + UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8))
+                        if (downloadDao.getByIdOnce(id) != null) continue
+                        // Never register a file currently being transferred by this app.
+                        if (downloadDao.getAll().first().any { row ->
+                            row.outputUri?.let { documentKey(Uri.parse(it)) } == key
+                        }) continue
+                        val modified = file.lastModified().coerceAtLeast(0L)
+                        downloadDao.insert(DownloadEntity(
+                            id = id, providerId = -1L,
+                            contentType = if (name.episode != null) DownloadContentType.SERIES_EPISODE else DownloadContentType.MOVIE,
+                            contentId = IMPORTED_LOCAL_PLAYBACK_ID,
+                            contentName = name.title, streamUrl = file.uri.toString(),
+                            sourceType = DownloadSourceType.DIRECT_URL.name,
+                            containerExtension = name.extension,
+                            outputUri = file.uri.toString(), outputDisplayPath = file.name,
+                            status = DownloadStatus.COMPLETED, totalBytes = size, bytesWritten = size,
+                            createdAt = modified, completedAt = modified,
+                            seriesName = name.seriesName, seasonNumber = name.season, episodeNumber = name.episode
+                        ))
+                        count++
+                    }
+                }
+                count
+            }
+        }
+    }.fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { Result.error("Existing downloads could not be indexed", it) }
+    )
 
     private suspend fun scheduleExisting(id: String, keepPaused: Boolean = false) {
         ensureInterruptedDownloadsRecovered()

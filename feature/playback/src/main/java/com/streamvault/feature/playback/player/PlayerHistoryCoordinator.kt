@@ -44,6 +44,8 @@ class PlayerHistoryCoordinator @Inject constructor(
         episodeNumber = episodeNumber
     )
 
+    internal suspend fun isIncognitoModeEnabled(): Boolean = repository.isIncognitoModeEnabled()
+
     internal suspend fun recordPlayback(history: PlaybackHistory): Result<Unit> =
         repository.recordPlayback(history)
 

@@ -17,6 +17,10 @@ import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.domain.model.PlaybackWatchedStatus
 import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.DownloadSourceType
+import com.streamvault.domain.model.IMPORTED_LOCAL_PLAYBACK_ID
+import com.streamvault.domain.model.LOCAL_DOWNLOAD_PROGRESS_PREFS
+import com.streamvault.domain.model.isImportedFile
+import com.streamvault.domain.model.localDownloadProgressFraction
 import com.streamvault.domain.model.Result
 import com.streamvault.domain.model.TorrentCacheClearResult
 import com.streamvault.domain.repository.DownloadManager
@@ -70,14 +74,18 @@ class DownloadsViewModel @Inject constructor(
                 _uiState.update { it.copy(storageConfig = storageConfig) }
             }
         }
+        viewModelScope.launch {
+            downloadManager.observeStorageState().map { it.treeUri }.distinctUntilChanged().collectLatest { tree ->
+                if (!tree.isNullOrBlank()) importFolder(tree)
+            }
+        }
 
-        // Only completed provider downloads have the exact catalog identity used by
-        // the built-in player when saving or restoring its playback position.
+        // Provider downloads use catalog history; imported existing files use local-only progress.
         viewModelScope.launch {
             val completedDownloads = uiState.map { state ->
                 state.downloads.filter {
                     it.status == DownloadStatus.COMPLETED &&
-                        it.sourceType == DownloadSourceType.PROVIDER &&
+                        (it.sourceType == DownloadSourceType.PROVIDER || it.isImportedFile) &&
                         !it.outputUri.isNullOrBlank()
                 }
             }.distinctUntilChanged()
@@ -85,6 +93,15 @@ class DownloadsViewModel @Inject constructor(
                 .collectLatest { items ->
                     val progress = buildMap<String, Float> {
                         for (item in items) {
+                            if (item.isImportedFile) {
+                                val uri = item.outputUri ?: continue
+                                val fraction = runCatching {
+                                    val prefs = application.getSharedPreferences(LOCAL_DOWNLOAD_PROGRESS_PREFS, Context.MODE_PRIVATE)
+                                    localDownloadProgressFraction(prefs.getLong("position:" + uri, 0L), prefs.getLong("duration:" + uri, 0L))
+                                }.getOrDefault(0f)
+                                if (fraction > 0f) put(item.id, fraction)
+                                continue
+                            }
                             val contentType = when (item.contentType) {
                                 DownloadContentType.MOVIE -> ContentType.MOVIE
                                 DownloadContentType.SERIES_EPISODE -> ContentType.SERIES_EPISODE
@@ -141,9 +158,9 @@ class DownloadsViewModel @Inject constructor(
         return PlayerNavigationRequest(
             streamUrl = uri,
             title = item.contentName,
-            internalId = if (inCatalog) item.contentId else -1L,
+            internalId = if (item.isImportedFile) IMPORTED_LOCAL_PLAYBACK_ID else if (inCatalog) item.contentId else -1L,
             providerId = item.providerId.takeIf { inCatalog },
-            contentType = item.contentType.name,
+            contentType = if (item.isImportedFile) ContentType.MOVIE.name else item.contentType.name,
             artworkUrl = item.posterUrl,
             returnDestination = AppDestination.Downloads,
             seriesId = item.seriesId?.takeIf { inCatalog },
@@ -156,6 +173,7 @@ class DownloadsViewModel @Inject constructor(
      * Deletes the download [item] and sets a user message confirming deletion.
      */
     fun deleteDownload(item: DownloadItem) {
+        if (item.isImportedFile) return
         viewModelScope.launch {
             val result = downloadManager.deleteDownload(item.id)
             val message = if (result is Result.Error) {
@@ -182,7 +200,7 @@ class DownloadsViewModel @Inject constructor(
     }
 
     fun showDeleteConfirm(item: DownloadItem) {
-        _uiState.update { it.copy(deleteConfirmItem = item) }
+        if (!item.isImportedFile) _uiState.update { it.copy(deleteConfirmItem = item) }
     }
 
     fun dismissDeleteConfirm() {
@@ -221,7 +239,15 @@ class DownloadsViewModel @Inject constructor(
             }
             // The previous folder's grant is kept: paused or completed downloads may still live there.
             val displayName = getDisplayName(treeUri)
-            downloadManager.updateStorageConfig(treeUri.toString(), displayName)
+            val same = _uiState.value.storageConfig.treeUri == treeUri.toString()
+            val result = downloadManager.updateStorageConfig(treeUri.toString(), displayName)
+            if (same && result is Result.Success) importFolder(treeUri.toString())
+        }
+    }
+
+    private suspend fun importFolder(treeUri: String) {
+        if (downloadManager.importExistingDownloads(treeUri) is Result.Error) {
+            _uiState.update { it.copy(userMessage = application.getString(R.string.download_folder_permission_failed)) }
         }
     }
 
