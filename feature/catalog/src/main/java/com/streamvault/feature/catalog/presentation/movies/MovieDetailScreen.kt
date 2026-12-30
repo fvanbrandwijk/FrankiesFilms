@@ -375,8 +375,7 @@ private fun MovieDetailContent(
                     Box(modifier = Modifier.scrollListToTopOnFocus(listState)) {
                         if (compactLayout) {
                             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                                MoviePoster(movie = movie,
-                                    download = download, posterWidth = posterWidth)
+                                MoviePoster(movie = movie, posterWidth = posterWidth)
                                 MovieDetailHeroText(
                                     movie = movie,
                                     download = download,
@@ -409,8 +408,7 @@ private fun MovieDetailContent(
                                 horizontalArrangement = Arrangement.spacedBy(28.dp),
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                MoviePoster(movie = movie,
-                                    download = download, posterWidth = posterWidth)
+                                MoviePoster(movie = movie, posterWidth = posterWidth)
                                 MovieDetailHeroText(
                                     movie = movie,
                                     download = download,
