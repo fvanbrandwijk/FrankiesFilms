@@ -123,7 +123,9 @@ internal suspend fun resolvePlayerPlaybackStreamInfo(
     unexpectedResolutionFailureMessage: () -> String,
     isReadableLocalMedia: suspend (String) -> Boolean = { false }
 ): PlayerPlaybackStreamResolution {
-    if (isLocalPlaybackUri(logicalUrl)) {
+    // Imported local media has no provider fallback. For provider-backed downloads,
+    // check that the file is still readable before bypassing the existing stream fallback.
+    if (isLocalPlaybackUri(logicalUrl) && (providerId <= 0L || isReadableLocalMedia(logicalUrl))) {
         return PlayerPlaybackStreamResolution(
             streamInfo = StreamInfo(
                 url = logicalUrl,

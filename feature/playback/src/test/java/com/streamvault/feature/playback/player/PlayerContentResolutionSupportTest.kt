@@ -43,7 +43,10 @@ class PlayerContentResolutionSupportTest {
             channelRepository = mock(),
             movieRepository = movies,
             seriesRepository = mock(),
-            playerPlaybackResolver = resolver
+            playerPlaybackResolver = resolver,
+            unsupportedPlaybackPathMessage = { "unsupported" },
+            unexpectedResolutionFailureMessage = { "unexpected" },
+            isReadableLocalMedia = { true }
         )
 
         assertThat(result.streamInfo?.url).isEqualTo(uri)
