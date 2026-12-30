@@ -53,9 +53,48 @@ jobs:
           test -f "$apk"
           aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
           "$aapt" dump badging "$apk" | grep -F "package: name='com.streamvault.app.frankiesfilms.preview.debug'"
+      - name: Sign with persistent preview key (when configured)
+        id: sign
+        env:
+          PREVIEW_KEYSTORE_B64: ${{ secrets.FRANKIES_PREVIEW_KEYSTORE_B64 }}
+          PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.FRANKIES_PREVIEW_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$PREVIEW_KEYSTORE_B64" ] && [ -z "$PREVIEW_KEYSTORE_PASSWORD" ]; then
+            echo 'No persistent preview key configured; this is a verification build only.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$PREVIEW_KEYSTORE_B64" ] || [ -z "$PREVIEW_KEYSTORE_PASSWORD" ]; then
+            echo 'Both preview signing secrets must be configured.' >&2
+            exit 1
+          fi
+          umask 077
+          keyfile=$(mktemp "$RUNNER_TEMP/frankies-preview.XXXXXX")
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$PREVIEW_KEYSTORE_B64" | base64 --decode > "$keyfile"
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -n "$signer"
+          mkdir -p "$RUNNER_TEMP/frankies-signed"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          out="$RUNNER_TEMP/frankies-signed/FrankiesFilm-preview-signed.apk"
+          "$signer" sign --ks "$keyfile" --ks-key-alias frankies-preview --ks-pass env:PREVIEW_KEYSTORE_PASSWORD --key-pass env:PREVIEW_KEYSTORE_PASSWORD --out "$out" "$apk"
+          "$signer" verify --verbose --print-certs "$out"
+          aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
+          "$aapt" dump badging "$out" | grep -F "package: name='com.streamvault.app.frankiesfilms.preview.debug'"
+          echo 'configured=true' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.configured == 'true'
         with:
-          name: FrankiesFilms-development-preview
+          name: FrankiesFilms-persistent-preview
+          path: ${{ runner.temp }}/frankies-signed/FrankiesFilm-preview-signed.apk
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.configured == 'false'
+        with:
+          name: FrankiesFilms-verification-only-not-for-installation
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
