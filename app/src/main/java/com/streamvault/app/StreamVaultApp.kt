@@ -54,6 +54,7 @@ class StreamVaultApp : Application(), SingletonImageLoader.Factory {
 
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
+    @Inject lateinit var offlineExtras: Provider<OfflineExtras>
 
     // Lazy: constructing the manager reads the unlock session through EncryptedSharedPreferences
     // (Keystore/Tink), which must not run on the main thread during Application.onCreate.
@@ -115,6 +116,7 @@ class StreamVaultApp : Application(), SingletonImageLoader.Factory {
                 .filterIsInstance<DatabaseStartupState.Ready>()
                 .first()
             appStartupCoordinator.startProcessMaintenance()
+            offlineExtras.get().start()
         }
     }
 

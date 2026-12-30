@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
@@ -70,6 +73,9 @@ internal fun VodPlayerControlsOverlay(
     onOpenSubtitleTracks: () -> Unit,
     onOpenAudioTracks: () -> Unit,
     onOpenSettings: () -> Unit,
+    isCastConnected: Boolean,
+    onCast: () -> Unit,
+    onStopCasting: () -> Unit,
     onSeekToPosition: (Long) -> Unit,
     onSetScrubbingMode: (Boolean) -> Unit,
     onSeekPreviewPositionChanged: (Long?) -> Unit,
@@ -159,7 +165,7 @@ internal fun VodPlayerControlsOverlay(
                         .height(VOD_BUTTON_ROW_HEIGHT),
                 ) {
                     val transportCount = if (overlayState.showChapterSkipActions) 5 else 3
-                    val actionCount = 1 + listOf(
+                    val actionCount = 2 + listOf(
                         overlayState.showPreviousEpisodeAction,
                         overlayState.showNextEpisodeAction,
                         overlayState.showAudioAction,
@@ -193,6 +199,7 @@ internal fun VodPlayerControlsOverlay(
                         )
                         Spacer(modifier = if (scrollControls) Modifier.width(spacing.sm) else Modifier.weight(1f))
                         VodActionButtons(
+                            isCastConnected, onCast, onStopCasting,
                             overlayState = overlayState,
                             panelOpenerFocus = panelOpenerFocus,
                             onPlayPreviousEpisode = onPlayPreviousEpisode,
@@ -227,6 +234,7 @@ internal fun VodPlayerControlsOverlay(
 /** End-side group: episode skips, audio, subtitles, chapter list, episode list, settings. */
 @Composable
 private fun VodActionButtons(
+    isCastConnected: Boolean, onCast: () -> Unit, onStopCasting: () -> Unit,
     overlayState: VodOverlayState,
     panelOpenerFocus: VodPanelOpenerFocus,
     onPlayPreviousEpisode: () -> Unit,
@@ -241,6 +249,11 @@ private fun VodActionButtons(
         horizontalArrangement = Arrangement.spacedBy(LocalAppSpacing.current.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        VodRoundButton(
+            icon = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+            label = stringResource(if (isCastConnected) R.string.player_stop_casting else R.string.player_cast),
+            onClick = if (isCastConnected) onStopCasting else onCast
+        )
         if (overlayState.showPreviousEpisodeAction) {
             VodRoundButton(
                 icon = Icons.Default.SkipPrevious,

@@ -206,7 +206,10 @@ internal fun DownloadsContent(
                     androidx.tv.material3.Text(text = stringResource(R.string.download_folder_change))
                 }
                 Text(
-                    text = downloadFolderLabel,
+                    text = downloadFolderLabel + (uiState.storageConfig.availableBytes?.let { bytes ->
+                        val gb = "%.1f".format(bytes / 1e9)
+                        if (bytes < 10_000_000_000L) "   •   Bijna vol! Nog $gb GB vrij" else "   •   $gb GB vrij"
+                    } ?: ""),
                     style = MaterialTheme.typography.labelSmall,
                     color = AppColors.TextTertiary,
                     maxLines = 2,
@@ -611,7 +614,7 @@ private fun DownloadCard(
                     progress = { watchProgress },
                     modifier = Modifier.fillMaxWidth().padding(top = spacing.xs),
                     color = AppColors.Brand,
-                    trackColor = AppColors.SurfaceElevated,
+                    trackColor = AppColors.BrandMuted,
                     drawStopIndicator = {}
                 )
             }

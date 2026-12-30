@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +58,8 @@ import com.streamvault.core.ui.interaction.TvButton
 import com.streamvault.core.ui.interaction.TvIconButton
 import com.streamvault.domain.model.VodCopy
 import com.streamvault.feature.catalog.R
+import com.streamvault.domain.model.DownloadItem
+import com.streamvault.domain.model.DownloadStatus
 
 private val detailPanelShape = RoundedCornerShape(20.dp)
 private val detailControlShape = RoundedCornerShape(11.dp)
@@ -119,7 +123,8 @@ fun DetailActionButton(
     enabled: Boolean = true,
     icon: ImageVector? = if (primary) Icons.Default.PlayArrow else null,
     compact: Boolean = false,
-    maxLines: Int = Int.MAX_VALUE
+    maxLines: Int = Int.MAX_VALUE,
+    progress: Float? = null
 ) {
     val spacing = LocalAppSpacing.current
     TvButton(
@@ -145,19 +150,69 @@ fun DetailActionButton(
             vertical = if (compact) spacing.xs else spacing.sm
         )
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null)
-            Spacer(Modifier.width(spacing.xs))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null)
+                    Spacer(Modifier.width(spacing.xs))
+                }
+                // 14sp: the smallest size allowed for text read on TV (rule 20).
+                Text(
+                    label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            progress?.let { fraction ->
+                Spacer(Modifier.height(spacing.xxs))
+                LinearProgressIndicator(
+                    progress = { fraction.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = AppColors.Brand,
+                    trackColor = AppColors.BrandMuted,
+                    drawStopIndicator = {}
+                )
+            }
         }
-        // 14sp: the smallest size allowed for text read on TV (rule 20).
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis
-        )
     }
+}
+
+@Composable
+fun DownloadDetailActionButton(
+    download: DownloadItem?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val fraction = download?.totalBytes
+        ?.takeIf { it > 0L }
+        ?.let { (download.bytesWritten.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
+    val label = when (download?.status) {
+        DownloadStatus.PENDING -> stringResource(R.string.download_button_pending)
+        DownloadStatus.DOWNLOADING -> if (fraction != null) {
+            stringResource(R.string.download_button_progress, (fraction * 100).toInt())
+        } else {
+            stringResource(R.string.download_button_downloading)
+        }
+        DownloadStatus.PAUSED -> stringResource(R.string.download_button_paused)
+        DownloadStatus.COMPLETED -> stringResource(R.string.download_button_completed)
+        DownloadStatus.FAILED,
+        DownloadStatus.CANCELLED,
+        null -> stringResource(R.string.download_button_label)
+    }
+    val active = download?.status == DownloadStatus.PENDING ||
+        download?.status == DownloadStatus.DOWNLOADING ||
+        download?.status == DownloadStatus.PAUSED
+    DetailActionButton(
+        label = label,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = !active && download?.status != DownloadStatus.COMPLETED,
+        compact = compact,
+        progress = if (active) fraction ?: 0f else null
+    )
 }
 
 /**

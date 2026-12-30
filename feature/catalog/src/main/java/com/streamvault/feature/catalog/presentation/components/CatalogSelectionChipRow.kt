@@ -3,6 +3,7 @@
 import com.streamvault.core.ui.design.shellHorizontalInset
 import com.streamvault.core.ui.design.LocalAppSpacing
 import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.ui.graphics.Color
 import com.streamvault.core.ui.design.BrowseColors
 import com.streamvault.core.ui.design.selectableFocusBorder
@@ -68,7 +69,8 @@ fun ChipRowSection(
     firstItemFocusRequester: FocusRequester? = null,
     // Horizontal padding the shell puts around the screen; the row grows into it so cards slide off the screen edge.
     edgeGutter: Dp = LocalAppSpacing.current.shellHorizontalInset,
-    verticalPadding: PaddingValues = PaddingValues(vertical = 6.dp)
+    verticalPadding: PaddingValues = PaddingValues(vertical = 6.dp),
+    regionalControls: Boolean = false
 ) {
     if (chips.isEmpty()) return
     val sounds = rememberTvInteractionSounds()
@@ -76,6 +78,7 @@ fun ChipRowSection(
     // Entering the row lands on the selected chip (focus landing rule).
     val selectedIndex = chips.indexOfFirst { it.key == selectedKey }
     val selectedRequester = remember { FocusRequester() }
+    val spacing = LocalAppSpacing.current
 
     Column(
         modifier = modifier
@@ -124,6 +127,7 @@ fun ChipRowSection(
                         chip.onClick()
                     },
                     modifier = Modifier
+                        .then(if (regionalControls) Modifier.sizeIn(minWidth = spacing.channelListMinTouchTarget, minHeight = spacing.channelListMinTouchTarget) else Modifier)
                         .then(
                             if (index == 0 && firstItemFocusRequester != null) {
                                 Modifier.focusRequester(firstItemFocusRequester)
@@ -155,7 +159,7 @@ fun ChipRowSection(
                     ),
                     shape = ClickableSurfaceDefaults.shape(BrowseShapes.Control),
                     border = selectableFocusBorder(BrowseShapes.Control),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = if (regionalControls) 1.02f else 1f)
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = chipHorizontalPadding.dp, vertical = 10.dp),
@@ -191,7 +195,8 @@ fun SelectionChipRow(
     onChipSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp)
+    contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp),
+    regionalControls: Boolean = false
 ) {
     ChipRowSection(
         title = title,
@@ -206,7 +211,8 @@ fun SelectionChipRow(
         },
         selectedKey = selectedKey,
         modifier = modifier,
-        contentPadding = contentPadding
+        contentPadding = contentPadding,
+        regionalControls = regionalControls
     )
 }
 

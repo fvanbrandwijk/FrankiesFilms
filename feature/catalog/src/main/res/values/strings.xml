@@ -182,6 +182,11 @@
   <string name="series_episode_download_cd">Download %1$s</string>
   <string name="series_episode_copy_cd">Copy URL: %1$s</string>
   <string name="series_episode_cast_cd">Cast: %1$s</string>
+  <string name="download_button_pending">Waiting…</string>
+  <string name="download_button_downloading">Downloading…</string>
+  <string name="download_button_progress">Download %1$d%%</string>
+  <string name="download_button_paused">Paused</string>
+  <string name="download_button_completed">Downloaded</string>
   <string name="download_error_no_url">Could not resolve stream URL for download</string>
   <string name="download_failed">Download failed: %1$s</string>
   <string name="download_started">Download started</string>

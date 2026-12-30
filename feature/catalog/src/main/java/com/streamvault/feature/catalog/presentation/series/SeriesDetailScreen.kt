@@ -87,6 +87,7 @@ import com.streamvault.feature.catalog.presentation.catalogMessageText
 import com.streamvault.feature.catalog.presentation.components.EpisodeCard
 import com.streamvault.feature.catalog.presentation.components.EpisodeCardWidth
 import com.streamvault.feature.catalog.presentation.components.DetailActionButton
+import com.streamvault.feature.catalog.presentation.components.DownloadDetailActionButton
 import com.streamvault.feature.catalog.presentation.components.DetailBackButton
 import com.streamvault.feature.catalog.presentation.components.DetailFavoriteButton
 import com.streamvault.feature.catalog.presentation.components.openTrailer
@@ -110,6 +111,7 @@ import com.streamvault.core.ui.design.BrowseColors as AppColors
 import com.streamvault.core.ui.localization.episodeDisplayName
 import com.streamvault.core.ui.design.LocalAppSpacing
 import com.streamvault.domain.model.Episode
+import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.ExternalRatings
 import com.streamvault.domain.model.Season
 import com.streamvault.domain.model.Series
@@ -203,6 +205,7 @@ fun SeriesDetailScreen(
         onOpenCopy = { copy ->
             onOpenSeriesCopy(Series(id = copy.contentId, name = series.name, providerId = copy.providerId))
         },
+        episodeDownloads = uiState.episodeDownloads,
         selectedSeason = uiState.selectedSeason,
         resumeEpisode = uiState.resumeEpisode,
         unwatchedEpisodeCount = uiState.unwatchedEpisodeCount,
@@ -234,6 +237,8 @@ fun SeriesDetailScreen(
                 Result.Loading -> null
             }
         },
+        queuingSeason = uiState.queuingSeason,
+        onDownloadSeason = viewModel::downloadSeason,
         onDownloadEpisode = { episode ->
             viewModel.downloadEpisode(episode)
         },
@@ -287,6 +292,7 @@ private fun SeriesDetailContent(
     series: Series,
     alsoOn: List<VodCopy>,
     onOpenCopy: (VodCopy) -> Unit,
+    episodeDownloads: Map<Long, DownloadItem>,
     selectedSeason: Season?,
     resumeEpisode: Episode?,
     unwatchedEpisodeCount: Int,
@@ -311,6 +317,8 @@ private fun SeriesDetailContent(
     onEpisodeClick: (Episode) -> Unit,
     onResumeClick: (Episode) -> Unit,
     onCopyEpisodeUrl: suspend (Episode) -> String?,
+    queuingSeason: Boolean,
+    onDownloadSeason: () -> Unit,
     onDownloadEpisode: (Episode) -> Unit,
     onCastResumeEpisode: () -> Unit,
     onCastEpisode: (Episode) -> Unit,
@@ -319,6 +327,9 @@ private fun SeriesDetailContent(
     if (currentAppLayout().isPhone) {
         SeriesDetailPhone(
             series = series,
+            episodeDownloads = episodeDownloads,
+            queuingSeason = queuingSeason,
+            onDownloadSeason = onDownloadSeason,
             selectedSeason = selectedSeason,
             resumeEpisode = resumeEpisode,
             unwatchedEpisodeCount = unwatchedEpisodeCount,
@@ -735,6 +746,9 @@ private fun SeriesDetailContent(
                     onCastEpisode = onCastEpisode,
                     isCasting = isCasting,
                     episodeVersions = episodeVersions,
+                    episodeDownloads = episodeDownloads,
+                    queuingSeason = queuingSeason,
+                    onDownloadSeason = onDownloadSeason,
                     onSelectEpisodeVersion = onSelectEpisodeVersion,
                     edgeGutter = screenGutter,
                     selectedChipFocus = selectedChipFocus,
@@ -758,6 +772,9 @@ internal fun LazyListScope.seasonAndEpisodeItems(
     onCastEpisode: ((Episode) -> Unit)? = null,
     isCasting: Boolean = false,
     episodeVersions: Map<EpisodeSlot, List<Episode>> = emptyMap(),
+    episodeDownloads: Map<Long, DownloadItem> = emptyMap(),
+    queuingSeason: Boolean = false,
+    onDownloadSeason: () -> Unit = {},
     onSelectEpisodeVersion: (Episode) -> Unit = {},
     edgeGutter: Dp = 0.dp,
     selectedChipFocus: FocusRequester = FocusRequester(),
@@ -794,12 +811,20 @@ internal fun LazyListScope.seasonAndEpisodeItems(
                 }
                 if (hasEpisodes) {
                     selectedSeason?.let { season ->
+                        val count = season.episodes.distinctBy { it.episodeNumber }.count { episode ->
+                            episodeDownloads.values.none { it.matchesActiveEpisode(episode, series.id) }
+                        }
+                        DetailActionButton(
+                            label = if (queuingSeason) "Seizoen in wachtrij zetten…" else if (count == 0) "✓ Seizoen al in downloads" else "Seizoen downloaden ($count)",
+                            onClick = onDownloadSeason, enabled = !queuingSeason && count > 0
+                        )
                         SeasonEpisodeRow(
                             series = series,
                             season = season,
                             selectedChipFocus = selectedChipFocus,
                             seasonChipsState = seasonChipsState,
                             episodeVersions = episodeVersions,
+                            episodeDownloads = episodeDownloads,
                             onEpisodeClick = onEpisodeClick,
                             onDownloadEpisode = onDownloadEpisode,
                             onCopyEpisodeUrl = onCopyEpisodeUrl,
@@ -831,6 +856,7 @@ private fun SeasonEpisodeRow(
     selectedChipFocus: FocusRequester,
     seasonChipsState: LazyListState,
     episodeVersions: Map<EpisodeSlot, List<Episode>>,
+    episodeDownloads: Map<Long, DownloadItem>,
     onEpisodeClick: (Episode) -> Unit,
     onDownloadEpisode: (Episode) -> Unit,
     onCopyEpisodeUrl: ((Episode) -> Unit)?,
@@ -874,6 +900,11 @@ private fun SeasonEpisodeRow(
                     onCopyUrl = onCopyEpisodeUrl?.let { copy -> { copy(episode) } },
                     onCast = castEpisode?.let { cast -> { cast(episode) } },
                     isCasting = isCasting
+                )
+                DownloadDetailActionButton(
+                    download = episodeDownloads[episode.id],
+                    onClick = { onDownloadEpisode(episode) },
+                    modifier = Modifier.fillMaxWidth(), compact = true
                 )
                 versions?.let { episodeVersionList ->
                     EpisodeVersionSelector(

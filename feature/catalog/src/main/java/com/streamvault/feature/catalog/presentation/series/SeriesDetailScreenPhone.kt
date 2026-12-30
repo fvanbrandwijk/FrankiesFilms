@@ -60,6 +60,8 @@ import com.streamvault.core.ui.localization.episodeDisplayName
 import com.streamvault.core.ui.localization.seasonDisplayName
 import com.streamvault.core.ui.platform.LocalCastAvailable
 import com.streamvault.core.ui.platform.rememberNotificationPermissionAsk
+import com.streamvault.domain.model.DownloadItem
+import com.streamvault.feature.catalog.presentation.components.DownloadDetailActionButton
 import com.streamvault.domain.model.Episode
 import com.streamvault.domain.model.ExternalRatings
 import com.streamvault.domain.model.Season
@@ -137,6 +139,9 @@ internal fun SeriesDetailPhoneStatus(
 internal fun SeriesDetailPhone(
     series: Series,
     selectedSeason: Season?,
+    episodeDownloads: Map<Long, DownloadItem> = emptyMap(),
+    queuingSeason: Boolean = false,
+    onDownloadSeason: () -> Unit = {},
     resumeEpisode: Episode?,
     unwatchedEpisodeCount: Int,
     isCasting: Boolean,
@@ -313,6 +318,10 @@ internal fun SeriesDetailPhone(
                 episodesTitle = episodesTitle,
                 emptyEpisodes = emptyEpisodes,
                 episodeVersions = episodeVersions,
+                episodeDownloads = episodeDownloads,
+                queuingSeason = queuingSeason,
+                onDownloadSeason = { askNotifications(onDownloadSeason) },
+                onDownloadEpisode = { episode -> askNotifications { onDownloadEpisode(episode) } },
                 onSeasonSelected = onSeasonSelected,
                 onSelectEpisodeVersion = onSelectEpisodeVersion,
                 onEpisodeClick = onEpisodeClick,
@@ -463,6 +472,10 @@ private fun LazyListScope.seriesPhoneEpisodeSection(
     seasonChipsState: androidx.compose.foundation.lazy.LazyListState,
     episodesTitle: String,
     emptyEpisodes: String,
+    episodeDownloads: Map<Long, DownloadItem>,
+    queuingSeason: Boolean,
+    onDownloadSeason: () -> Unit,
+    onDownloadEpisode: (Episode) -> Unit,
     episodeVersions: Map<EpisodeSlot, List<Episode>>,
     onSeasonSelected: (Season) -> Unit,
     onSelectEpisodeVersion: (Episode) -> Unit,
@@ -492,6 +505,17 @@ private fun LazyListScope.seriesPhoneEpisodeSection(
             }
         }
         if (hasEpisodes && selectedSeason != null) {
+            item(key = "download-season") {
+                val count = selectedSeason.episodes.distinctBy { it.episodeNumber }.count { ep ->
+                    episodeDownloads.values.none { it.matchesActiveEpisode(ep, series.id) }
+                }
+                DetailActionButton(
+                    label = if (queuingSeason) "Seizoen in wachtrij zetten…" else if (count == 0) "✓ Seizoen al in downloads" else "Seizoen downloaden ($count)",
+                    onClick = onDownloadSeason,
+                    enabled = !queuingSeason && count > 0,
+                    modifier = Modifier.phoneDetailGutter()
+                )
+            }
             val fallbackCover = series.backdropUrl ?: series.posterUrl
             // Grouped versions share a slot; ungrouped duplicates get a row suffix so the keys stay unique.
             val rowKeys = episodeRowKeys(selectedSeason.episodes)
@@ -507,6 +531,7 @@ private fun LazyListScope.seriesPhoneEpisodeSection(
                         onClick = { onEpisodeClick(episode) },
                         onMore = { onEpisodeMore(episode) },
                     )
+                    DownloadDetailActionButton(download = episodeDownloads[episode.id], onClick = { onDownloadEpisode(episode) }, compact = true)
                     versions?.let { episodeVersionList ->
                         EpisodeVersionSelector(
                             selected = episode,

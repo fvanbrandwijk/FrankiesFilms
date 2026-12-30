@@ -9,6 +9,7 @@ import com.streamvault.domain.model.Season
 import com.streamvault.domain.model.Series
 import com.streamvault.domain.model.SidecarSubtitle
 import com.streamvault.domain.model.StreamInfo
+import com.streamvault.domain.model.StreamType
 import com.streamvault.domain.provider.PlayerPlaybackResolutionFailure
 import com.streamvault.domain.provider.PlayerPlaybackResolver
 import com.streamvault.domain.provider.ResolvedPlayback
@@ -24,6 +25,32 @@ import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 class PlayerContentResolutionSupportTest {
+
+    @Test
+    fun savedMovieUsesItsLocalFileEvenWithProviderIdentity() = runBlocking {
+        val movies = mock<MovieRepository>()
+        val resolver = mock<PlayerPlaybackResolver>()
+        val uri = "content://downloads/movie"
+
+        val result = resolvePlayerPlaybackStreamInfo(
+            logicalUrl = uri,
+            internalContentId = 42L,
+            providerId = 7L,
+            contentType = ContentType.MOVIE,
+            currentTitle = "Downloaded movie",
+            currentSeries = null,
+            currentEpisode = null,
+            channelRepository = mock(),
+            movieRepository = movies,
+            seriesRepository = mock(),
+            playerPlaybackResolver = resolver
+        )
+
+        assertThat(result.streamInfo?.url).isEqualTo(uri)
+        assertThat(result.streamInfo?.streamType).isEqualTo(StreamType.PROGRESSIVE)
+        assertThat(result.streamInfo?.playbackContentKind).isEqualTo(PlaybackContentKind.ON_DEMAND)
+        verifyNoInteractions(movies, resolver)
+    }
 
     @Test
     fun shouldUseStoredLiveStreamInfo_usesStoredInfoForPrimaryLiveUrl() {

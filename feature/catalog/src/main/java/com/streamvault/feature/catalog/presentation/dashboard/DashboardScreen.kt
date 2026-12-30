@@ -37,11 +37,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -384,6 +381,7 @@ fun DashboardScreen(
                 return@scaffold
             }
             val presentedSeriesFor: (PlaybackHistory) -> Series? = { history -> uiState.continueWatchingSeries.presentedFor(history) }
+            var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
             val onContinueWatchingItemClick: (PlaybackHistory) -> Unit = { history ->
                 presentedSeriesFor(history)?.let(onSeriesClick) ?: onPlaybackHistoryClick(history)
             }
@@ -412,6 +410,53 @@ fun DashboardScreen(
                 edgeBleed = if (heroTarget != null) heroEdgeBleed() else 0.dp,
                 fadeBackdropAt = fadeBackdropAt
             ) {
+                item(key = "frank_tabs") {
+                    Row(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        listOf("Nederland", "Mijn lijst", "Alles").forEachIndexed { index, label ->
+                            TvButton(onClick = { page = index }, colors = ButtonDefaults.colors(
+                                containerColor = if (page == index) Primary.copy(alpha = 0.60f) else SurfaceElevated,
+                                focusedContainerColor = Primary, contentColor = TextPrimary
+                            )) { Text(label) }
+                        }
+                    }
+                }
+                if (page == 1) {
+                    if (uiState.laterMovies.isEmpty()) item {
+                        Text("Kies bij een film ‘+ Mijn lijst’ om hem hier te bewaren.", modifier = Modifier.padding(24.dp))
+                    }
+                    uiState.laterMovies.chunked(24).forEachIndexed { i, list ->
+                        item { CategoryRow(title = if (i == 0) "Later kijken" else "Meer op mijn lijst", items = list, keySelector = { it.id }) {
+                            film -> MovieCard(movie = film, onClick = { onMovieClick(film) })
+                        } }
+                    }
+                    return@FocusSafeLazyColumn
+                }
+                if (page == 0) {
+                    val resume = uiState.continueWatching.filter { com.streamvault.domain.policy.isDutchCatalogCategory(it.title) }
+                    if (resume.isNotEmpty()) item { ContinueWatchingRow(items = resume, onItemClick = onContinueWatchingItemClick) }
+                    if (uiState.nlMovies.isNotEmpty()) item {
+                        CategoryRow(title = "Nieuw in Nederland · Films", items = uiState.nlMovies, keySelector = { it.id },
+                            onSeeAll = { onDestinationRequested(AppDestination.Movies) }) { film ->
+                            MovieCard(movie = film, onClick = { onMovieClick(film) })
+                        }
+                    }
+                    if (uiState.nlSeries.isNotEmpty()) item {
+                        CategoryRow(title = "Nederland · Series", items = uiState.nlSeries, keySelector = { it.id },
+                            onSeeAll = { onDestinationRequested(AppDestination.Series) }) { show ->
+                            SeriesCard(series = show, subtitle = show.releaseDate.orEmpty(), onClick = { onSeriesClick(show) })
+                        }
+                    }
+                    val saved = uiState.laterMovies.filter { com.streamvault.domain.policy.isDutchCatalogCategory(it.name) }
+                    if (saved.isNotEmpty()) item {
+                        CategoryRow(title = "Mijn lijst · Nederland", items = saved, keySelector = { it.id }) { film ->
+                            MovieCard(movie = film, onClick = { onMovieClick(film) })
+                        }
+                    }
+                    if (uiState.nlMovies.isEmpty() && uiState.nlSeries.isEmpty()) item {
+                        Text(if (uiState.isLoading) "Nederland laden…" else "Nog geen NL-categorieën gevonden. Bekijk ook Alles.", modifier = Modifier.padding(24.dp))
+                    }
+                    return@FocusSafeLazyColumn
+                }
                 heroTarget?.let { target ->
                     item(key = "hero") {
                         // Every shelf header carries RowHeaderTopPadding; the hero gives back the excess over the

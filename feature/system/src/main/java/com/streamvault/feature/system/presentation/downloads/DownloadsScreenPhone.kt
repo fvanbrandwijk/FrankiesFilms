@@ -140,6 +140,7 @@ internal fun DownloadsPhoneContent(
                         items(section.items, key = { it.id }) { download ->
                             DownloadRowPhone(
                                 download = download,
+                                watchProgress = uiState.watchProgressByDownloadId[download.id] ?: 0f,
                                 onOpen = { onOpen(download) },
                                 onResume = { onResume(download) },
                                 onMore = { sheetItem = download },
@@ -221,7 +222,10 @@ private fun DownloadsHeaderPhone(
             )
         }
         Text(
-            text = folderLabel,
+            text = folderLabel + (uiState.storageConfig.availableBytes?.let { bytes ->
+                val gb = "%.1f".format(bytes / 1e9)
+                if (bytes < 10_000_000_000L) "   •   Bijna vol! Nog $gb GB vrij" else "   •   $gb GB vrij"
+            } ?: ""),
             style = MaterialTheme.typography.bodySmall,
             color = BrowseColors.TextSecondary,
             maxLines = 2,
@@ -378,6 +382,7 @@ private fun DownloadsEmptyPhone(modifier: Modifier = Modifier) {
 @Composable
 private fun DownloadRowPhone(
     download: DownloadItem,
+    watchProgress: Float,
     onOpen: () -> Unit,
     onResume: () -> Unit,
     onMore: () -> Unit,
@@ -405,11 +410,11 @@ private fun DownloadRowPhone(
                     pressedContentColor = BrowseColors.TextPrimary,
                 ),
             ) {
-                DownloadSummaryPhone(download)
+                DownloadSummaryPhone(download, watchProgress)
             }
         } else {
             Box(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                DownloadSummaryPhone(download)
+                DownloadSummaryPhone(download, watchProgress)
             }
         }
         if (completed) {
@@ -438,7 +443,7 @@ private fun DownloadRowPhone(
 }
 
 @Composable
-private fun DownloadSummaryPhone(download: DownloadItem) {
+private fun DownloadSummaryPhone(download: DownloadItem, watchProgress: Float) {
     val spacing = LocalAppSpacing.current
     val progress = download.totalBytes?.takeIf { it > 0L }?.let { total ->
         (download.bytesWritten.toFloat() / total.toFloat()).coerceIn(0f, 1f)
@@ -481,6 +486,15 @@ private fun DownloadSummaryPhone(download: DownloadItem) {
                     color = BrowseColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (download.status == DownloadStatus.COMPLETED && watchProgress > 0f) {
+                LinearProgressIndicator(
+                    progress = { watchProgress },
+                    modifier = Modifier.fillMaxWidth().height(ProgressBarHeight),
+                    color = BrowseColors.Brand,
+                    trackColor = BrowseColors.BrandMuted,
+                    drawStopIndicator = {}
                 )
             }
             if (download.status == DownloadStatus.DOWNLOADING) {

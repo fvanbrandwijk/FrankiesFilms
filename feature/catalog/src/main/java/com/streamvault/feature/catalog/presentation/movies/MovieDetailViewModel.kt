@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.streamvault.data.preferences.PreferencesRepository
 import com.streamvault.domain.model.ContentType
 import com.streamvault.domain.model.DownloadContentType
+import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.DownloadRequest
 import com.streamvault.domain.model.ExternalRatings
 import com.streamvault.domain.model.ExternalRatingsLookup
@@ -93,13 +94,32 @@ class MovieDetailViewModel @Inject constructor(
 
     private var castPlaybackReportMode = CastPlaybackReportMode.NONE
     private var alsoOnJob: kotlinx.coroutines.Job? = null
+    private var observedDownloads: List<DownloadItem> = emptyList()
 
     init {
+        observeDownloads()
         observeCastPlaybackEvents()
         observeTraktWatchlist()
         observeTraktRatings()
         loadMovieDetails()
     }
+
+    private fun observeDownloads() {
+        viewModelScope.launch {
+            downloadManager.observeAllDownloads().collect { downloads ->
+                observedDownloads = downloads
+                _uiState.update { state ->
+                    state.copy(download = state.movie?.let(::latestDownloadFor))
+                }
+            }
+        }
+    }
+
+    private fun latestDownloadFor(movie: Movie): DownloadItem? = observedDownloads
+        .asSequence()
+        .filter { it.contentType == DownloadContentType.MOVIE }
+        .filter { it.providerId == movie.providerId && it.contentId == movie.id }
+        .maxByOrNull { it.createdAt }
 
     private fun observeTraktWatchlist() {
         viewModelScope.launch {
@@ -216,6 +236,13 @@ class MovieDetailViewModel @Inject constructor(
                 Result.Loading -> Unit
             }
         }
+    }
+
+    fun laterMovies(provider: Long) = preferencesRepository.laterMovies(provider)
+
+    fun toggleLaterMovie() {
+        val movie = _uiState.value.movie ?: return
+        viewModelScope.launch { preferencesRepository.toggleLaterMovie(movie.providerId, movie.id) }
     }
 
     fun toggleFavorite() {
@@ -447,6 +474,7 @@ class MovieDetailViewModel @Inject constructor(
             it.copy(
                 isLoading = false,
                 movie = movie.copy(isFavorite = isFavorite),
+                download = latestDownloadFor(movie),
                 error = null,
                 hasResume = hasResume,
                 resumePositionMs = if (hasResume) resumePositionMs else 0L
@@ -476,6 +504,7 @@ class MovieDetailViewModel @Inject constructor(
 data class MovieDetailUiState(
     val isLoading: Boolean = false,
     val movie: Movie? = null,
+    val download: DownloadItem? = null,
     val error: String? = null,
     @StringRes val errorResId: Int? = null,
     val hasResume: Boolean = false,

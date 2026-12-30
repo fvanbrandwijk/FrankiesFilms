@@ -25,6 +25,8 @@ import com.streamvault.core.ui.platform.LocalCastAvailable
 import com.streamvault.core.ui.platform.rememberNotificationPermissionAsk
 import com.streamvault.domain.model.ExternalRatings
 import com.streamvault.domain.model.Movie
+import com.streamvault.domain.model.DownloadItem
+import com.streamvault.feature.catalog.presentation.components.DownloadDetailActionButton
 import com.streamvault.feature.catalog.R
 import com.streamvault.feature.catalog.presentation.components.DetailActionButton
 import com.streamvault.feature.catalog.presentation.components.openTrailer
@@ -70,6 +72,9 @@ internal fun MovieDetailPhoneStatus(
 @Composable
 internal fun MovieDetailPhone(
     movie: Movie,
+    download: DownloadItem? = null,
+    savedForLater: Boolean = false,
+    onLater: () -> Unit = {},
     hasResume: Boolean,
     resumePositionMs: Long,
     isCasting: Boolean,
@@ -117,7 +122,6 @@ internal fun MovieDetailPhone(
     val plot = movie.plot?.takeIf { it.isNotBlank() } ?: stringResource(R.string.movie_plot_fallback)
     val favoriteLabel = stringResource(if (movie.isFavorite) R.string.favorites_remove else R.string.favorites_add)
     val trailerLabel = stringResource(R.string.movie_detail_trailer)
-    val downloadLabel = stringResource(R.string.download_button_label)
     val copyLabel = stringResource(R.string.stream_url_copy)
     val castLabel = stringResource(if (isCasting) R.string.cast_launching else R.string.cast_button_label)
     val kindLabel = stringResource(R.string.nav_movies)
@@ -156,12 +160,11 @@ internal fun MovieDetailPhone(
                     icon = if (movie.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                 )
             }
+            item(key = "action-later") {
+                DetailActionButton(label = if (savedForLater) "✓ Op mijn lijst" else "+ Mijn lijst", onClick = onLater)
+            }
             item(key = "action-download") {
-                DetailActionButton(
-                    label = downloadLabel,
-                    onClick = { askNotifications(onDownload) },
-                    icon = Icons.Filled.Download,
-                )
+                DownloadDetailActionButton(download = download, onClick = { askNotifications(onDownload) })
             }
             if (hasTraktIdentity) {
                 item(key = "action-trakt-watchlist") {

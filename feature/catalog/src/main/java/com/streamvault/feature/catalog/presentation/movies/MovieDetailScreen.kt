@@ -58,6 +58,7 @@ import com.streamvault.feature.catalog.presentation.catalogMessageText
 import com.streamvault.feature.catalog.presentation.components.ExternalRatingsStrip
 import com.streamvault.feature.catalog.presentation.components.DetailActionButton
 import com.streamvault.feature.catalog.presentation.components.openTrailer
+import com.streamvault.feature.catalog.presentation.components.DownloadDetailActionButton
 import com.streamvault.feature.catalog.presentation.components.DetailBackButton
 import com.streamvault.feature.catalog.presentation.components.DetailFavoriteButton
 import com.streamvault.feature.catalog.presentation.components.DetailVariantButton
@@ -97,6 +98,7 @@ import com.streamvault.core.ui.design.LocalAppSpacing
 import com.streamvault.core.ui.design.initialFocusTarget
 import com.streamvault.core.ui.design.scrollListToTopOnFocus
 import com.streamvault.domain.model.ExternalRatings
+import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.Movie
 import com.streamvault.domain.model.VodCopy
 import com.streamvault.domain.model.VodMovieVariant
@@ -174,8 +176,12 @@ fun MovieDetailScreen(
         }
 
         else -> {
+            val later by remember(movie.providerId) { viewModel.laterMovies(movie.providerId) }
+                .collectAsStateWithLifecycle(initialValue = emptyList())
             MovieDetailContent(
+                savedForLater = movie.id in later, onLater = viewModel::toggleLaterMovie,
                 movie = movie,
+                download = uiState.download,
                 hasResume = uiState.hasResume,
                 resumePositionMs = uiState.resumePositionMs,
                 isCasting = uiState.isCasting,
@@ -231,6 +237,7 @@ fun MovieDetailScreen(
 @Composable
 private fun MovieDetailContent(
     movie: Movie,
+    download: DownloadItem?,
     hasResume: Boolean,
     resumePositionMs: Long,
     isCasting: Boolean,
@@ -250,6 +257,7 @@ private fun MovieDetailContent(
     onCopyUrl: suspend () -> String?,
     onDownload: () -> Unit,
     onCast: () -> Unit,
+    savedForLater: Boolean, onLater: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSelectVariant: (Long) -> Unit,
     onRelatedClick: (Movie) -> Unit,
@@ -260,6 +268,9 @@ private fun MovieDetailContent(
     if (currentAppLayout().isPhone) {
         MovieDetailPhone(
             movie = movie,
+            download = download,
+            savedForLater = savedForLater,
+            onLater = onLater,
             hasResume = hasResume,
             resumePositionMs = resumePositionMs,
             isCasting = isCasting,
@@ -364,9 +375,11 @@ private fun MovieDetailContent(
                     Box(modifier = Modifier.scrollListToTopOnFocus(listState)) {
                         if (compactLayout) {
                             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                                MoviePoster(movie = movie, posterWidth = posterWidth)
+                                MoviePoster(movie = movie,
+                                    download = download, posterWidth = posterWidth)
                                 MovieDetailHeroText(
                                     movie = movie,
+                                    download = download,
                                     edgeGutterStart = screenGutter,
                                     edgeGutterEnd = screenGutter,
                                     hasResume = hasResume,
@@ -382,6 +395,7 @@ private fun MovieDetailContent(
                                     },
                                     onDownload = onDownload,
                                     onCast = onCast,
+                                    savedForLater = savedForLater, onLater = onLater,
                                     onToggleFavorite = onToggleFavorite,
                                     onSelectVariant = onSelectVariant,
                                     alsoOn = alsoOn,
@@ -395,9 +409,11 @@ private fun MovieDetailContent(
                                 horizontalArrangement = Arrangement.spacedBy(28.dp),
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                MoviePoster(movie = movie, posterWidth = posterWidth)
+                                MoviePoster(movie = movie,
+                                    download = download, posterWidth = posterWidth)
                                 MovieDetailHeroText(
                                     movie = movie,
+                                    download = download,
                                     edgeGutterEnd = screenGutter,
                                     hasResume = hasResume,
                                     resumePositionMs = resumePositionMs,
@@ -412,6 +428,7 @@ private fun MovieDetailContent(
                                     },
                                     onDownload = onDownload,
                                     onCast = onCast,
+                                    savedForLater = savedForLater, onLater = onLater,
                                     onToggleFavorite = onToggleFavorite,
                                     onSelectVariant = onSelectVariant,
                                     alsoOn = alsoOn,
@@ -567,6 +584,7 @@ private fun MoviePoster(
 @Composable
 private fun MovieDetailHeroText(
     movie: Movie,
+    download: DownloadItem?,
     hasResume: Boolean,
     resumePositionMs: Long,
     isCasting: Boolean,
@@ -576,6 +594,7 @@ private fun MovieDetailHeroText(
     onCopyUrl: () -> Unit,
     onDownload: () -> Unit,
     onCast: () -> Unit,
+    savedForLater: Boolean, onLater: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSelectVariant: (Long) -> Unit,
     alsoOn: List<VodCopy>,
@@ -660,8 +679,9 @@ private fun MovieDetailHeroText(
                 modifier = playButtonModifier,
                 primary = true
             ) }
+            item { DetailActionButton(if (savedForLater) "✓ Op mijn lijst" else "+ Mijn lijst", onLater) }
             item { DetailActionButton(stringResource(R.string.stream_url_copy), onCopyUrl) }
-            item { DetailActionButton(stringResource(R.string.download_button_label), onDownload) }
+            item { DownloadDetailActionButton(download = download, onClick = onDownload) }
             if (castAvailable) {
                 item { DetailActionButton(
                     stringResource(if (isCasting) R.string.cast_launching else R.string.cast_button_label),

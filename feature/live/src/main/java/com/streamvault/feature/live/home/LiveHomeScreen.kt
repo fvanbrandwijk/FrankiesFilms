@@ -1,5 +1,6 @@
 package com.streamvault.feature.live.home
 
+import com.streamvault.domain.policy.matchesCatalogRegionQuery
 import com.streamvault.core.ui.layout.isPortraitLayout
 import com.streamvault.core.ui.layout.currentAppLayout
 
@@ -591,7 +592,8 @@ fun LiveHomeScreen(
                 val resources = LocalContext.current.resources
                 val visibleCategories = remember(uiState.categories, uiState.categorySearchQuery, resources) {
                     uiState.categories.filter {
-                        categoryMatchesSearch(uiState.categorySearchQuery, it.name, it.localizedName(resources))
+                        if (uiState.categorySearchQuery.isNotBlank() && matchesCatalogRegionQuery(it.name, uiState.categorySearchQuery)) true
+                        else categoryMatchesSearch(uiState.categorySearchQuery, it.name, it.localizedName(resources))
                     }
                 }
                 // Favourites and Recent are rows of the list again, as before the pill row.

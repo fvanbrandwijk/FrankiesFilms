@@ -1962,7 +1962,18 @@ class PlayerViewModel @Inject constructor(
             playbackSessionScope(requestVersion)?.launch {
                 contentSwitchFlush?.join()
                 if (!isActivePlaybackSession(requestVersion)) return@launch
-                if (stremioPlaybackReference == null && playerPreviewCoordinator.tryAdoptFullscreenHandoff(
+                val localPlayback = isLocalPlaybackUri(streamUrl)
+                if (localPlayback && currentContentType == ContentType.SERIES_EPISODE) {
+                    launch {
+                        playerDownloadPlaybackGate.downloadManager.observeAllDownloads().collect { rows ->
+                            if (!isActivePlaybackSession(requestVersion) || currentStreamUrl != streamUrl) return@collect
+                            val current = rows.firstOrNull { it.outputUri == streamUrl }
+                            _currentEpisode.value = current?.asLocalEpisode()
+                            _nextEpisode.value = current?.nextLocalEpisode(rows)
+                        }
+                    }
+                }
+                if (!localPlayback && stremioPlaybackReference == null && playerPreviewCoordinator.tryAdoptFullscreenHandoff(
                         channelId = internalChannelId,
                         providerId = providerId,
                         contentType = currentContentType,
@@ -1988,7 +1999,9 @@ class PlayerViewModel @Inject constructor(
                 }
                 var playbackLogicalUrl = streamUrl
                 var playbackContentId = internalChannelId
-                if (currentContentType == ContentType.SERIES_EPISODE && providerId > 0 && currentSeriesId != null) {
+                if (!localPlayback && currentContentType == ContentType.SERIES_EPISODE &&
+                    providerId > 0 && currentSeriesId != null
+                ) {
                     val providerType = playerProviderCoordinator.getProvider(providerId)?.type
                     // A downloaded episode keeps its file URL; a refreshed one would stream it instead.
                     val shouldAwaitRefreshedEpisode = !isLocalMediaUrl(streamUrl) &&

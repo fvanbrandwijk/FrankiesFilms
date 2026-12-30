@@ -26,7 +26,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
+import com.streamvault.feature.catalog.presentation.components.DetailActionButton
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.LazyListState
@@ -153,6 +155,7 @@ internal fun DashboardScreenPhone(
         ),
     )
 
+    var page by rememberSaveable { mutableStateOf(0) }
     FocusSafeLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = listState,
@@ -188,6 +191,41 @@ internal fun DashboardScreenPhone(
             return@FocusSafeLazyColumn
         }
 
+        item(key = "frank_tabs") {
+            FocusSafeLazyRow(contentPadding = PaddingValues(horizontal = inner), horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                listOf("Nederland", "Mijn lijst", "Alles").forEachIndexed { index, label ->
+                    item(key = index) {
+                        DetailActionButton(label = if (page == index) "✓ $label" else label, onClick = { page = index })
+                    }
+                }
+            }
+        }
+        if (page == 1) {
+            item(key = "frank_later") {
+                if (uiState.laterMovies.isEmpty()) {
+                    Text("Kies bij een film ‘+ Mijn lijst’ om hem hier te bewaren.", modifier = Modifier.padding(horizontal = inner))
+                } else {
+                    PhoneMovieShelf("Later kijken", uiState.laterMovies, null, actions)
+                }
+            }
+            return@FocusSafeLazyColumn
+        }
+        if (page == 0) {
+            if (uiState.nlMovies.isNotEmpty()) item(key = "frank_nl_movies") {
+                PhoneMovieShelf("Nieuw in Nederland · Films", uiState.nlMovies, AppDestination.Movies, actions)
+            }
+            if (uiState.nlSeries.isNotEmpty()) item(key = "frank_nl_series") {
+                PhoneSeriesShelf("Nederland · Series", uiState.nlSeries, AppDestination.Series, actions)
+            }
+            val saved = uiState.laterMovies.filter { com.streamvault.domain.policy.isDutchCatalogCategory(it.name) }
+            if (saved.isNotEmpty()) item(key = "frank_nl_saved") {
+                PhoneMovieShelf("Mijn lijst · Nederland", saved, null, actions)
+            }
+            if (uiState.nlMovies.isEmpty() && uiState.nlSeries.isEmpty()) item(key = "frank_nl_empty") {
+                Text(if (uiState.isLoading) "Nederland laden…" else "Nog geen NL-categorieën gevonden. Bekijk ook Alles.", modifier = Modifier.padding(horizontal = inner))
+            }
+            return@FocusSafeLazyColumn
+        }
         heroTarget?.let { target ->
             item(key = "hero") {
                 PhoneHomeHeroItem(

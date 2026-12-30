@@ -12,6 +12,22 @@ import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Test
 
 class PlayerDownloadPlaybackGateTest {
+    @org.junit.Test fun localAutoplayOnlyUsesCompletedConsecutiveEpisodes() {
+        val first = com.streamvault.domain.model.DownloadItem(
+            id = "1", contentId = 55L, providerId = 1L, contentName = "Pilot",
+            contentType = com.streamvault.domain.model.DownloadContentType.SERIES_EPISODE,
+            seriesId = 12L, seasonNumber = 1, episodeNumber = 1,
+            streamUrl = "https://example.invalid", outputUri = "content://local/one",
+            status = com.streamvault.domain.model.DownloadStatus.COMPLETED
+        )
+        val second = first.copy(contentId = 56L, episodeNumber = 2, outputUri = "content://local/two")
+        val unrelated = listOf(second.copy(seriesId = 13L), second.copy(providerId = 4L),
+            second.copy(episodeNumber = 3), second.copy(seasonNumber = 2), second.copy(outputUri = null),
+            second.copy(status = com.streamvault.domain.model.DownloadStatus.DOWNLOADING))
+        org.junit.Assert.assertNull(first.nextLocalEpisode(unrelated))
+        org.junit.Assert.assertEquals("content://local/two", first.nextLocalEpisode(unrelated + second)?.streamUrl)
+    }
+
 
     private val events = mutableListOf<String>()
     private val gate = PlayerDownloadPlaybackGate(RecordingDownloadManager(events))

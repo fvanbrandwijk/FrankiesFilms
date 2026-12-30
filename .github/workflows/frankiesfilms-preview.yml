@@ -21,7 +21,32 @@ jobs:
       - name: Compile and test download progress
         run: |
           chmod +x gradlew
-          ./gradlew :feature:system:testDebugUnitTest --tests 'com.streamvault.feature.system.presentation.downloads.DownloadsViewModelTest' :app:assembleDebug
+          set +e
+          ./gradlew :app:assembleDebug :feature:system:testDebugUnitTest --tests 'com.streamvault.feature.system.presentation.downloads.DownloadsViewModelTest' --console=plain 2>&1 | tee preview-build.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            {
+              echo '### Preview build error'
+              echo '~~~'
+              grep -E '^e: |^error:|^> Task .* FAILED|^\* What went wrong:|^> |^Caused by:' preview-build.log | tail -70 || true
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+            message=$(grep -m1 -E '^e: |^error:|^> Task .* FAILED|^> ' preview-build.log || true)
+            if [ -n "$message" ]; then
+              message=${message//%/%25}
+              echo "::error title=Gradle build::${message:0:1000}"
+            fi
+            exit "$result"
+          fi
+      - name: Retain compile diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrankiesFilms-build-diagnostics
+          path: preview-build.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify isolated APK identity
         run: |
           apk=app/build/outputs/apk/debug/app-debug.apk

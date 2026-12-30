@@ -1,11 +1,10 @@
-﻿package com.streamvault.feature.catalog.presentation.series
+package com.streamvault.feature.catalog.presentation.series
 
 import com.streamvault.feature.catalog.presentation.components.LocalVodProviderLabels
 import androidx.compose.runtime.CompositionLocalProvider
 import com.streamvault.core.ui.design.BrowseColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -77,7 +76,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.streamvault.feature.catalog.R
 import androidx.compose.foundation.border
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -166,7 +164,19 @@ private fun SeriesScreenBody(
     LaunchedEffect(viewModel) {
         viewModel.resetPreviewRowsForScreenEntry()
     }
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val rawUiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val allowedCategoryIds = rawUiState.providerCategories.mapTo(hashSetOf()) { it.id }
+    val regionalPreview = rawUiState.seriesByCategory.values.flatten()
+        .filter { it.categoryId in allowedCategoryIds }.distinctBy { it.id }
+    val uiState = if (rawUiState.activeCategoryFilter == null) rawUiState else rawUiState.copy(
+        libraryLensRows = rawUiState.libraryLensRows.mapValues { (_, items) -> items.filter { it.categoryId in allowedCategoryIds } } + mapOf(
+            SeriesLibraryLens.FRESH to regionalPreview.sortedByDescending { it.lastModified }.take(18),
+            SeriesLibraryLens.TOP_RATED to regionalPreview.sortedByDescending { it.rating }.take(18)
+        ),
+        continueWatching = emptyList(),
+        featured = null,
+        seriesByCategory = rawUiState.seriesByCategory.mapValues { (_, items) -> items.filter { it.categoryId in allowedCategoryIds } }
+    )
     val isIncognito by viewModel.isIncognito.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val initialContentFocusRequester = remember { FocusRequester() }
@@ -229,6 +239,20 @@ private fun SeriesScreenBody(
             true,
             false
         ) {
+        Column(Modifier.fillMaxSize()) {
+            if (uiState.hasProviders && !uiState.isReorderMode) {
+                SelectionChipRow(
+                    title = stringResource(R.string.vod_region_filter_title),
+                    regionalControls = true,
+                    chips = listOf(
+                        SelectionChip("NL", stringResource(R.string.vod_region_nl)),
+                        SelectionChip("WORLD", stringResource(R.string.vod_region_worldwide))
+                    ),
+                    selectedKey = uiState.activeCategoryFilter ?: "NL",
+                    onChipSelected = viewModel::setCategoryQuickFilter
+                )
+            }
+            Box(Modifier.weight(1f)) {
         if (currentAppLayout().isPhone) {
             SeriesScreenPhone(
                 uiState = uiState,
@@ -365,6 +389,8 @@ private fun SeriesScreenBody(
                 onToggleCategoryPinned = viewModel::toggleCategoryPinned,
                 initialFocusRequester = initialContentFocusRequester
             )
+        }
+        }
         }
         }
         }
