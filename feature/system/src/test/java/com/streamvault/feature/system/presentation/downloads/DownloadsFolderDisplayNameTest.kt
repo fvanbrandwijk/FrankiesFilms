@@ -14,6 +14,7 @@ import com.streamvault.domain.model.Result
 import com.streamvault.domain.model.TorrentCacheClearResult
 import com.streamvault.domain.model.TorrentCacheStatus
 import com.streamvault.domain.repository.DownloadManager
+import com.streamvault.domain.repository.PlaybackHistoryRepository
 import com.streamvault.feature.system.api.SystemDownloadServiceStarter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,7 +77,10 @@ class DownloadsFolderDisplayNameTest {
     private fun viewModel(recorder: Recorder, resolver: ContentResolver): DownloadsViewModel {
         val application = mock<Context>()
         whenever(application.contentResolver).thenReturn(resolver)
+        val history = mock<PlaybackHistoryRepository>()
+        whenever(history.syncableHistoryChanges).thenReturn(flowOf())
         return DownloadsViewModel(
+            playbackHistoryRepository = history,
             downloadManager = recorder,
             torrentCacheManager = object : TorrentCacheManager {
                 override suspend fun getStatus() = TorrentCacheStatus(0L, 1L, null, 0)
