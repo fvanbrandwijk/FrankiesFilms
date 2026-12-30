@@ -84,4 +84,5 @@
   <string name="welcome_phone_title">IPTV premium, oriunde ai fi</string>
   <string name="welcome_phone_subtitle">Urmărește canale live, filme și seriale de la furnizorul tău. Adaugă un furnizor pentru a începe.</string>
   <string name="welcome_loading_subtitle_slow">Biblioteca ta se reîmprospătează. Se va deschide imediat ce este gata.</string>
+    <string name="downloads_delete_imported_confirm_msg">Ștergi definitiv %1$s de pe dispozitiv sau de pe cardul SD? Această acțiune nu poate fi anulată.</string>
 </resources>

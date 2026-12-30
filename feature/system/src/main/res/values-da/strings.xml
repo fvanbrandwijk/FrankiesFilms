@@ -84,4 +84,5 @@
   <string name="welcome_phone_title">Premium IPTV, uanset hvor du er</string>
   <string name="welcome_phone_subtitle">Se live-kanaler, film og serier fra din egen udbyder. Tilføj en udbyder for at komme i gang.</string>
   <string name="welcome_loading_subtitle_slow">Dit bibliotek opdateres. Det åbner, så snart det er klar.</string>
+    <string name="downloads_delete_imported_confirm_msg">Vil du slette %1$s permanent fra enheden eller SD-kortet? Det kan ikke fortrydes.</string>
 </resources>

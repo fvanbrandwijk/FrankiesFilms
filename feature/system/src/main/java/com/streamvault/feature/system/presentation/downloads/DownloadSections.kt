@@ -43,11 +43,11 @@ internal sealed interface DownloadSection {
  */
 internal fun groupDownloads(downloads: List<DownloadItem>): List<DownloadSection> {
     val (episodes, movies) = downloads.partition { it.contentType == DownloadContentType.SERIES_EPISODE }
-    val (named, unnamed) = episodes.partition { !it.seriesName.isNullOrBlank() }
+    val (named, unnamed) = episodes.partition { downloadSeriesDisplayName(it.seriesName).isNotBlank() }
     val series = named
-        .groupBy { it.seriesName.orEmpty().trim().lowercase() }
+        .groupBy { downloadSeriesDisplayName(it.seriesName).lowercase() }
         .values
-        .map { items -> DownloadSection.Series(items.first().seriesName.orEmpty().trim(), items.inWatchingOrder()) }
+        .map { items -> DownloadSection.Series(downloadSeriesDisplayName(items.first().seriesName), items.inWatchingOrder()) }
 
     return buildList {
         addAll(series)
@@ -61,3 +61,29 @@ private fun List<DownloadItem>.inWatchingOrder(): List<DownloadItem> = sortedWit
         .thenBy { it.episodeNumber ?: Int.MAX_VALUE }
         .thenBy { it.createdAt }
 )
+
+/** Language tags in imported filenames are presentation metadata, not part of the series title. */
+private fun downloadSeriesDisplayName(raw: String?): String =
+    raw.orEmpty().trim().replace(Regex("""^\|\s*[A-Za-z]{2,3}\s*\|\s*"""), "").trim()
+
+/** One tappable row per series; episodes remain in playback order inside the row. */
+internal data class DownloadSeriesFolder(
+    val key: String,
+    val name: String?,
+    val items: List<DownloadItem>,
+    val posterUrl: String?
+)
+
+internal fun downloadSeriesFolders(downloads: List<DownloadItem>): List<DownloadSeriesFolder> {
+    val sections = groupDownloads(downloads)
+    val named = sections.filterIsInstance<DownloadSection.Series>()
+        .sortedBy { it.name.lowercase() }
+        .map { section ->
+            DownloadSeriesFolder(section.key, section.name, section.items,
+                section.items.firstNotNullOfOrNull { it.posterUrl?.takeIf(String::isNotBlank) })
+        }
+    val unnamed = sections.filterIsInstance<DownloadSection.OtherEpisodes>()
+        .map { DownloadSeriesFolder(it.key, null, it.items,
+            it.items.firstNotNullOfOrNull { item -> item.posterUrl?.takeIf(String::isNotBlank) }) }
+    return named + unnamed
+}

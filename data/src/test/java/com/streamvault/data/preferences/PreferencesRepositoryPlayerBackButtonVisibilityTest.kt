@@ -32,7 +32,7 @@ class PreferencesRepositoryPlayerBackButtonVisibilityTest {
     }
 
     @Test
-    fun `player back button visibility defaults to always and persists a value`() = runBlocking {
+    fun `player back button visibility defaults to with controls and persists a value`() = runBlocking {
         val repository = PreferencesRepository(
             context = context,
             channelPreferenceDao = mock<ChannelPreferenceDao>(),
@@ -42,11 +42,11 @@ class PreferencesRepositoryPlayerBackButtonVisibilityTest {
         )
 
         assertThat(repository.playerBackButtonVisibility.first())
-            .isEqualTo(PlayerBackButtonVisibility.ALWAYS)
+            .isEqualTo(PlayerBackButtonVisibility.WITH_CONTROLS)
 
-        repository.setPlayerBackButtonVisibility(PlayerBackButtonVisibility.WITH_CONTROLS)
+        repository.setPlayerBackButtonVisibility(PlayerBackButtonVisibility.ALWAYS)
 
         assertThat(repository.playerBackButtonVisibility.first())
-            .isEqualTo(PlayerBackButtonVisibility.WITH_CONTROLS)
+            .isEqualTo(PlayerBackButtonVisibility.ALWAYS)
     }
 }

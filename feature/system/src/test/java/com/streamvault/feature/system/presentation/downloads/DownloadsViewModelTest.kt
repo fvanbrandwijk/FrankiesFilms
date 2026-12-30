@@ -135,7 +135,7 @@ class DownloadsViewModelTest {
     }
 
     @Test
-    fun importedVideoHasLocalPlaybackIdentityAndCannotBeDeleted() = runTest {
+    fun importedVideoHasLocalPlaybackIdentityAndRequiresExplicitDeleteConfirmation() = runTest {
         val manager = RecordingDownloadManager()
         val viewModel = createViewModel(manager)
         val item = downloadFixture("local-import:sample").copy(
@@ -146,11 +146,22 @@ class DownloadsViewModelTest {
         assertThat(request.internalId).isEqualTo(com.streamvault.domain.model.IMPORTED_LOCAL_PLAYBACK_ID)
         assertThat(request.providerId).isNull()
         assertThat(request.streamUrl).isEqualTo(item.outputUri)
-        viewModel.showDeleteConfirm(item)
         viewModel.deleteDownload(item)
         advanceUntilIdle()
-        assertThat(viewModel.uiState.value.deleteConfirmItem).isNull()
         assertThat(manager.deletedIds).isEmpty()
+        assertThat(manager.importedDeletedIds).isEmpty()
+        viewModel.showDeleteConfirm(item)
+        assertThat(viewModel.uiState.value.deleteConfirmItem).isEqualTo(item)
+        viewModel.dismissDeleteConfirm()
+        viewModel.confirmDelete()
+        advanceUntilIdle()
+        assertThat(manager.importedDeletedIds).isEmpty()
+        viewModel.showDeleteConfirm(item)
+        viewModel.confirmDelete()
+        advanceUntilIdle()
+        assertThat(manager.importedDeletedIds).containsExactly(item.id)
+        assertThat(manager.deletedIds).isEmpty()
+        assertThat(viewModel.uiState.value.deleteConfirmItem).isNull()
         assertThat(com.streamvault.domain.model.localDownloadProgressFraction(25_000, 100_000)).isEqualTo(0.25f)
     }
 
@@ -381,6 +392,7 @@ class DownloadsViewModelTest {
         val downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
         private val storage = MutableStateFlow(DownloadStorageConfig())
         val deletedIds = mutableListOf<String>()
+        val importedDeletedIds = mutableListOf<String>()
         val resumedIds = mutableListOf<String>()
         val storageUpdates = mutableListOf<Pair<String?, String?>>()
         var resumeResult: Result<Unit> = Result.Success(Unit)
@@ -407,6 +419,11 @@ class DownloadsViewModelTest {
         override fun onPlaybackStarted() = Unit
 
         override fun onPlaybackStopped() = Unit
+
+        override suspend fun deleteImportedVideo(id: String): Result<Unit> {
+            importedDeletedIds += id
+            return deleteResult
+        }
 
         override suspend fun deleteDownload(id: String): Result<Unit> {
             deletedIds += id

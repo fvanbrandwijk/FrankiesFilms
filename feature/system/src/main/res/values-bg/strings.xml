@@ -84,4 +84,5 @@
   <string name="welcome_phone_title">Премиум IPTV, където и да сте</string>
   <string name="welcome_phone_subtitle">Гледайте телевизия на живо, филми и сериали от вашия доставчик. Добавете доставчик, за да започнете.</string>
   <string name="welcome_loading_subtitle_slow">Вашата библиотека се обновява. Ще се отвори веднага щом е готова.</string>
+    <string name="downloads_delete_imported_confirm_msg">Да се изтрие ли завинаги %1$s от устройството или SD картата? Това не може да бъде отменено.</string>
 </resources>

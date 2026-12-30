@@ -5,11 +5,11 @@ import org.junit.Test
 
 class PlayerBackButtonVisibilityTest {
     @Test
-    fun `missing and invalid values default to always`() {
+    fun `missing and invalid values default to with controls`() {
         assertThat(PlayerBackButtonVisibility.fromStorage(null))
-            .isEqualTo(PlayerBackButtonVisibility.ALWAYS)
+            .isEqualTo(PlayerBackButtonVisibility.WITH_CONTROLS)
         assertThat(PlayerBackButtonVisibility.fromStorage("unexpected"))
-            .isEqualTo(PlayerBackButtonVisibility.ALWAYS)
+            .isEqualTo(PlayerBackButtonVisibility.WITH_CONTROLS)
     }
 
     @Test

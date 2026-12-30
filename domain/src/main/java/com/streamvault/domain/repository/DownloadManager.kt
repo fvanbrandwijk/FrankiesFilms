@@ -77,6 +77,10 @@ interface DownloadManager {
      */
     suspend fun deleteDownload(id: String): Result<Unit>
 
+    /** Only invoked after an explicit confirmation to permanently delete one imported local video. */
+    suspend fun deleteImportedVideo(id: String): Result<Unit> =
+        Result.error("Deleting imported videos is not supported by this download manager.")
+
     /** Index existing videos without copying, moving or deleting the files. */
     suspend fun importExistingDownloads(treeUri: String): Result<Int> = Result.success(0)
 

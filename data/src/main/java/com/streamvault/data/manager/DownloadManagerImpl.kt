@@ -290,6 +290,37 @@ class DownloadManagerImpl @Inject constructor(
         )
     }
 
+    override suspend fun deleteImportedVideo(id: String): Result<Unit> = runSuspendCatching {
+        withContext(Dispatchers.IO) {
+            importMutex.withLock {
+                val entity = downloadDao.getByIdOnce(id)
+                    ?: throw IOException("Imported video is no longer indexed")
+                if (!entity.id.startsWith(IMPORTED_DOWNLOAD_PREFIX) || entity.status != DownloadStatus.COMPLETED) {
+                    throw IOException("Only a completed imported video can be deleted here")
+                }
+                val uri = entity.outputUri?.let(Uri::parse)
+                    ?: throw IOException("No document URI for imported video")
+                if (uri.scheme != "content" ||
+                    !android.provider.DocumentsContract.isDocumentUri(context, uri)) {
+                    throw IOException("Not a writable storage document")
+                }
+                val file = DocumentFile.fromSingleUri(context, uri)
+                    ?: throw IOException("Imported document unavailable")
+                val name = file.name ?: throw IOException("Imported document has no name")
+                // Never delete directories, sidecars, different files or absolute filesystem paths.
+                if (!file.isFile || name != entity.outputDisplayPath || existingVideoName(name) == null) {
+                    throw IOException("The selected document is not the indexed video")
+                }
+                if (!file.delete()) throw IOException("Storage provider refused to delete the video")
+                // Keep the index if deletion failed. Never run leftover-output cleanup on imported files.
+                downloadDao.deleteById(id)
+            }
+        }
+    }.fold(
+        onSuccess = { Result.success(Unit) },
+        onFailure = { Result.error("Could not delete imported video", it) }
+    )
+
     override suspend fun updateStorageConfig(
         treeUri: String?,
         displayName: String?

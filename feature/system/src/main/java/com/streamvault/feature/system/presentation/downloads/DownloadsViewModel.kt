@@ -200,7 +200,7 @@ class DownloadsViewModel @Inject constructor(
     }
 
     fun showDeleteConfirm(item: DownloadItem) {
-        if (!item.isImportedFile) _uiState.update { it.copy(deleteConfirmItem = item) }
+        _uiState.update { it.copy(deleteConfirmItem = item) }
     }
 
     fun dismissDeleteConfirm() {
@@ -210,7 +210,13 @@ class DownloadsViewModel @Inject constructor(
     fun confirmDelete() {
         val item = _uiState.value.deleteConfirmItem ?: return
         _uiState.update { it.copy(deleteConfirmItem = null) }
-        deleteDownload(item)
+        if (item.isImportedFile) {
+            viewModelScope.launch {
+                val result = downloadManager.deleteImportedVideo(item.id)
+                val message = application.getString(if (result is Result.Error) R.string.downloads_delete_failed else R.string.downloads_deleted)
+                _uiState.update { it.copy(userMessage = message) }
+            }
+        } else deleteDownload(item)
     }
 
     /**

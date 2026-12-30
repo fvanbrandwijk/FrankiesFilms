@@ -46,6 +46,7 @@
   <string name="downloads_item_title">Untitled download</string>
   <string name="downloads_delete_confirm_title">Delete download</string>
   <string name="downloads_delete_confirm_msg">Delete %1$s from downloads?</string>
+  <string name="downloads_delete_imported_confirm_msg">Permanently delete %1$s from the device or SD card? This cannot be undone.</string>
   <string name="downloads_delete_confirm_delete">Delete</string>
   <string name="downloads_deleted">Download deleted</string>
   <string name="download_folder_change">Change download folder</string>

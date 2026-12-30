@@ -26,6 +26,7 @@
   <string name="downloads_item_title">Naamloze download</string>
   <string name="downloads_delete_confirm_title">Download verwijderen</string>
   <string name="downloads_delete_confirm_msg">%1$s uit downloads verwijderen?</string>
+  <string name="downloads_delete_imported_confirm_msg">%1$s definitief wissen van het apparaat of de SD-kaart? Dit kan niet ongedaan worden gemaakt.</string>
   <string name="downloads_delete_confirm_delete">Verwijderen</string>
   <string name="downloads_deleted">Download verwijderd</string>
   <string name="download_folder_change">Downloadmap wijzigen</string>

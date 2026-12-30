@@ -84,4 +84,5 @@
   <string name="welcome_phone_title">Premium-IPTV, var du än är</string>
   <string name="welcome_phone_subtitle">Titta på livekanaler, filmer och serier från din egen leverantör. Lägg till en leverantör för att komma igång.</string>
   <string name="welcome_loading_subtitle_slow">Ditt bibliotek uppdateras. Det öppnas så snart det är klart.</string>
+    <string name="downloads_delete_imported_confirm_msg">Vill du radera %1$s permanent från enheten eller SD-kortet? Det går inte att ångra.</string>
 </resources>

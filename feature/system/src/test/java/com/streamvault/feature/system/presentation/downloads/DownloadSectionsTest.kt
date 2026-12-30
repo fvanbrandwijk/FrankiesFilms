@@ -63,6 +63,18 @@ class DownloadSectionsTest {
         assertThat(sections.single().items).hasSize(2)
     }
 
+    @Test
+    fun seriesFolderRowsAreAlphabeticalAndOnlyContainTheirOwnEpisodes() {
+        val a2 = episode("a2", "|NL| Alpha (2026)", 1, 2)
+        val a1 = episode("a1", "Alpha (2026)", 1, 1).copy(posterUrl = "https://example.test/alpha.jpg")
+        val b1 = episode("b1", "Bravo", 1, 1)
+        val folders = downloadSeriesFolders(listOf(b1, movie("film"), a2, a1))
+        assertThat(folders.map { it.name }).containsExactly("Alpha (2026)", "Bravo").inOrder()
+        assertThat(folders[0].items.map { it.id }).containsExactly("a1", "a2").inOrder()
+        assertThat(folders[0].posterUrl).isEqualTo("https://example.test/alpha.jpg")
+        assertThat(folders[1].items).containsExactly(b1)
+    }
+
     private fun movie(id: String) = DownloadItem(
         id = id,
         providerId = 1L,

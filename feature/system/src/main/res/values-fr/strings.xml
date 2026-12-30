@@ -86,4 +86,5 @@
   <string name="welcome_phone_title">IPTV premium, où que vous soyez</string>
   <string name="welcome_phone_subtitle">Regardez des chaînes en direct, des films et des séries depuis votre fournisseur. Ajoutez-en un pour commencer.</string>
   <string name="welcome_loading_subtitle_slow">Votre bibliothèque est en cours d\'actualisation. Elle s\'ouvrira dès qu\'elle sera prête.</string>
+    <string name="downloads_delete_imported_confirm_msg">Supprimer définitivement %1$s de l’appareil ou de la carte SD ? Cette action est irréversible.</string>
 </resources>

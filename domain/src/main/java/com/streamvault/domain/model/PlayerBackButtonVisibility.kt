@@ -6,7 +6,7 @@ enum class PlayerBackButtonVisibility(val storageValue: String) {
     HIDDEN("hidden");
 
     companion object {
-        val DEFAULT: PlayerBackButtonVisibility = ALWAYS
+        val DEFAULT: PlayerBackButtonVisibility = WITH_CONTROLS
 
         fun fromStorage(value: String?): PlayerBackButtonVisibility {
             val normalized = value?.trim().orEmpty()

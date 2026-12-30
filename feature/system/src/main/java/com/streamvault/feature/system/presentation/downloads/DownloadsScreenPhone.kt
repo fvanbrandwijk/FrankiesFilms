@@ -56,7 +56,6 @@ import com.streamvault.core.ui.interaction.TvClickableSurface
 import com.streamvault.core.ui.interaction.TvIconButton
 import com.streamvault.core.ui.interaction.TvSecondaryButton
 import com.streamvault.domain.model.DownloadItem
-import com.streamvault.domain.model.isImportedFile
 import com.streamvault.domain.model.DownloadStatus
 import com.streamvault.domain.model.TorrentCacheStatus
 import com.streamvault.feature.system.R
@@ -91,6 +90,7 @@ internal fun DownloadsPhoneContent(
     onDelete: (DownloadItem) -> Unit,
     onClearTorrentCache: () -> Unit,
     modifier: Modifier = Modifier,
+    showStorageControls: Boolean = true,
 ) {
     val spacing = LocalAppSpacing.current
     val inner = (spacing.screenGutter - LocalPhoneContentGutter.current).coerceAtLeast(0.dp)
@@ -110,7 +110,7 @@ internal fun DownloadsPhoneContent(
         Column(modifier = Modifier.widthIn(max = ListMaxWidth).fillMaxSize()) {
             when {
                 uiState.isLoading -> {
-                    Box(modifier = Modifier.padding(horizontal = inner)) { header() }
+                    if (showStorageControls) Box(modifier = Modifier.padding(horizontal = inner)) { header() }
                     DownloadsLoadingPhone(Modifier.weight(1f))
                 }
 
@@ -125,7 +125,7 @@ internal fun DownloadsPhoneContent(
                     contentPadding = PaddingValues(start = inner, end = inner, bottom = spacing.lg),
                     verticalArrangement = Arrangement.spacedBy(spacing.xs),
                 ) {
-                    item(key = "header") { header() }
+                    if (showStorageControls) item(key = "header") { header() }
                     sections.forEach { section ->
                         item(key = "section:${section.key}") {
                             PhoneSectionHeader(
@@ -144,6 +144,7 @@ internal fun DownloadsPhoneContent(
                                 watchProgress = uiState.watchProgressByDownloadId[download.id] ?: 0f,
                                 onOpen = { onOpen(download) },
                                 onResume = { onResume(download) },
+                                onDelete = { onDelete(download) },
                                 onMore = { sheetItem = download },
                             )
                         }
@@ -175,8 +176,7 @@ internal fun DownloadsPhoneContent(
                     )
                 )
             }
-            // Shared existing files are not owned by this app and cannot be deleted here.
-            if (!item.isImportedFile) add(
+            add(
                 AppSheetAction(
                     label = stringResource(R.string.download_delete),
                     icon = Icons.Filled.Delete,
@@ -387,6 +387,7 @@ private fun DownloadRowPhone(
     onOpen: () -> Unit,
     onResume: () -> Unit,
     onMore: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val completed = download.status == DownloadStatus.COMPLETED
     val resumable = download.status == DownloadStatus.FAILED || download.status == DownloadStatus.PAUSED
@@ -433,6 +434,9 @@ private fun DownloadRowPhone(
                     contentDescription = stringResource(R.string.download_resume),
                 )
             }
+        }
+        TvIconButton(onClick = onDelete, modifier = Modifier.size(TouchTarget)) {
+            Icon(imageVector = Icons.Filled.Delete, contentDescription = stringResource(R.string.download_delete))
         }
         TvIconButton(onClick = onMore, modifier = Modifier.size(TouchTarget)) {
             Icon(

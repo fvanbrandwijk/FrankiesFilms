@@ -84,4 +84,5 @@
   <string name="welcome_phone_title">IPTV פרימיום, בכל מקום שבו אתם</string>
   <string name="welcome_phone_subtitle">צפו בערוצי שידור חי, בסרטים ובסדרות מהספק שלכם. הוסיפו ספק כדי להתחיל.</string>
   <string name="welcome_loading_subtitle_slow">הספרייה שלך מתרעננת. היא תיפתח ברגע שתהיה מוכנה.</string>
+    <string name="downloads_delete_imported_confirm_msg">למחוק את %1$s לצמיתות מהמכשיר או מכרטיס ה-SD? לא ניתן לבטל פעולה זו.</string>
 </resources>

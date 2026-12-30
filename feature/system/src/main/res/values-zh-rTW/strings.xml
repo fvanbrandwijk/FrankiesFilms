@@ -84,4 +84,5 @@
   <string name="welcome_phone_title">頂級 IPTV，隨時隨地</string>
   <string name="welcome_phone_subtitle">觀看您自己的服務供應商提供的直播頻道、電影和影集。新增服務供應商即可開始。</string>
   <string name="welcome_loading_subtitle_slow">正在重新整理您的媒體庫，準備就緒後會立即開啟。</string>
+    <string name="downloads_delete_imported_confirm_msg">要從裝置或 SD 卡永久刪除 %1$s 嗎？此操作無法復原。</string>
 </resources>

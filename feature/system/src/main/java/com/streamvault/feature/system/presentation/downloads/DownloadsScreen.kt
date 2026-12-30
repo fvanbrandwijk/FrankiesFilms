@@ -52,10 +52,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -154,21 +154,41 @@ internal fun DownloadsContent(
     onConfirmClearTorrentCache: () -> Unit = {},
     onDismissClearTorrentCache: () -> Unit = {},
 ) {
-    // When a deleted download's card disappears, the remote's focus would otherwise jump out of the screen (to the
-    // top menu), so it's put on the screen's first button instead.
-    val folderButtonFocus = remember { FocusRequester() }
+    val spacing = LocalAppSpacing.current
+    // Browse virtual folders without moving files or changing any download IDs.
+    val backFocus = remember { FocusRequester() }
+    val firstFolderFocus = remember { FocusRequester() }
     val gridState = rememberLazyListState()
     var deletingId by remember { mutableStateOf<String?>(null) }
-    var openingFocusPending by remember { mutableStateOf(true) }
     var chosenFolderName by rememberSaveable { mutableStateOf<String?>(null) }
-    val folder = chosenFolderName?.let { DownloadFolder.valueOf(it) } ?: defaultDownloadFolder(uiState.downloads)
-    val visibleDownloads = remember(uiState.downloads, folder) { downloadsInFolder(uiState.downloads, folder) }
+    var chosenSeriesKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val folder = chosenFolderName?.let { name -> DownloadFolder.entries.firstOrNull { it.name == name } }
+    val seriesFolders = remember(uiState.downloads) { downloadSeriesFolders(uiState.downloads) }
+    val selectedSeries = seriesFolders.firstOrNull { it.key == chosenSeriesKey }
+    val browsingSeries = folder == DownloadFolder.SERIES && chosenSeriesKey == null
+    val visibleDownloads = when (folder) {
+        DownloadFolder.MOVIES -> downloadsInFolder(uiState.downloads, DownloadFolder.MOVIES)
+        DownloadFolder.SERIES -> selectedSeries?.items.orEmpty()
+        null -> emptyList()
+    }
+    val goBack: () -> Unit = {
+        if (chosenSeriesKey != null) chosenSeriesKey = null
+        else chosenFolderName = null
+    }
+    androidx.activity.compose.BackHandler(
+        enabled = folder != null && uiState.deleteConfirmItem == null && !uiState.showClearTorrentCacheConfirm,
+        onBack = goBack
+    )
+    LaunchedEffect(folder, chosenSeriesKey) {
+        gridState.scrollToItem(0)
+        if (folder != null) backFocus.requestFocusSafely(tag = "DownloadsScreen", target = "Folder navigation")
+    }
     LaunchedEffect(deletingId, uiState.downloads) {
         val id = deletingId ?: return@LaunchedEffect
         if (uiState.downloads.none { it.id == id }) {
             deletingId = null
             gridState.scrollToItem(0)
-            folderButtonFocus.requestFocusSafely(tag = "DownloadsScreen", target = "Downloads after delete")
+            if (folder != null) backFocus.requestFocusSafely(tag = "DownloadsScreen", target = "Back after delete")
         }
     }
 
@@ -179,97 +199,119 @@ internal fun DownloadsContent(
         true,
         false
     ) {
-      Column(Modifier.fillMaxSize()) {
-        DownloadFolderPicker(
-            folder = folder,
-            downloads = uiState.downloads,
-            onSelect = { chosenFolderName = it.name }
-        )
-        Box(Modifier.weight(1f)) {
-      if (currentAppLayout().isPhone) {
-        androidx.compose.runtime.key(folder) {
-        DownloadsPhoneContent(
-            uiState = uiState.copy(downloads = visibleDownloads),
-            onChangeFolder = onChangeFolder,
-            onOpen = onOpen,
-            onResume = onResume,
-            onDelete = onDelete,
-            onClearTorrentCache = onClearTorrentCache,
-        )
-        }
-      } else {
-        val downloadFolderLabel = uiState.storageConfig.displayName
-            ?: uiState.storageConfig.treeUri
-            ?: stringResource(R.string.download_folder_default)
-        val header: @Composable () -> Unit = {
-            // Focus on opening the screen is asked for here, where the button is composed. The header is a list
-            // item, composed during layout, so an effect on the screen itself can run before the button exists.
-            // Only once: the header is composed again each time it scrolls back into view.
-            if (openingFocusPending) {
-                LaunchedEffect(folderButtonFocus) {
-                    folderButtonFocus.requestFocusSafely(
-                        tag = "DownloadsScreen",
-                        target = "Initial downloads content"
-                    )
-                    openingFocusPending = false
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DownloadsHorizontalPadding, vertical = 8.dp),
-                horizontalAlignment = Alignment.End
-            ) {
-                TvPrimaryButton(onClick = onChangeFolder, modifier = Modifier.focusRequester(folderButtonFocus)) {
-                    androidx.tv.material3.Text(text = stringResource(R.string.download_folder_change))
-                }
-                Text(
-                    text = downloadFolderLabel + (uiState.storageConfig.availableBytes?.let { bytes ->
-                        val gb = "%.1f".format(bytes / 1e9)
-                        if (bytes < 10_000_000_000L) "   •   Bijna vol! Nog $gb GB vrij" else "   •   $gb GB vrij"
-                    } ?: ""),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppColors.TextTertiary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier
-                        .fillMaxWidth(0.7f)
-                        .padding(top = 4.dp)
+        Column(Modifier.fillMaxSize()) {
+            if (folder != null) {
+                DownloadFolderBackRow(
+                    label = if (chosenSeriesKey != null) stringResource(R.string.sync_section_series)
+                        else stringResource(R.string.nav_downloads),
+                    onBack = goBack,
+                    modifier = Modifier.focusRequester(backFocus)
                 )
             }
-
-            TorrentCacheCard(
-                status = uiState.torrentCacheStatus,
-                isClearing = uiState.isClearingTorrentCache,
-                onClear = onClearTorrentCache,
-                horizontalPadding = DownloadsHorizontalPadding
-            )
+            when {
+                folder == null -> {
+                    FocusSafeLazyColumn(
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(spacing.chipGap)
+                    ) {
+                        DownloadFolder.entries.forEach { entry ->
+                            item(key = "folder:${entry.name}") {
+                                val label = stringResource(if (entry == DownloadFolder.MOVIES)
+                                    R.string.downloads_section_movies else R.string.sync_section_series)
+                                DownloadFolderRow(
+                                    title = label,
+                                    count = downloadsInFolder(uiState.downloads, entry).size,
+                                    posterUrl = null,
+                                    onClick = {
+                                        chosenSeriesKey = null
+                                        chosenFolderName = entry.name
+                                    },
+                                    modifier = if (entry == DownloadFolder.MOVIES)
+                                        Modifier.focusRequester(firstFolderFocus) else Modifier
+                                )
+                                if (entry == DownloadFolder.MOVIES) {
+                                    LaunchedEffect(Unit) {
+                                        firstFolderFocus.requestFocusSafely(tag = "DownloadsScreen", target = "Films folder")
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "storage") {
+                            DownloadStorageSettings(
+                                uiState = uiState,
+                                onChangeFolder = onChangeFolder,
+                                onClearTorrentCache = onClearTorrentCache
+                            )
+                        }
+                    }
+                }
+                browsingSeries -> {
+                    FocusSafeLazyColumn(
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(spacing.chipGap)
+                    ) {
+                        item(key = "series-heading") {
+                            Text(
+                                text = stringResource(R.string.sync_section_series),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = AppColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = DownloadsHorizontalPadding, vertical = spacing.xs)
+                                    .semantics { heading() }
+                            )
+                        }
+                        if (uiState.isLoading) {
+                            item(key = "loading") { DownloadsLoadingState() }
+                        } else if (seriesFolders.isEmpty()) {
+                            item(key = "empty") { DownloadsEmptyState() }
+                        }
+                        items(seriesFolders, key = { it.key }) { series ->
+                            DownloadFolderRow(
+                                title = series.name ?: stringResource(R.string.downloads_section_other_episodes),
+                                count = series.items.size,
+                                posterUrl = series.posterUrl,
+                                onClick = { chosenSeriesKey = series.key }
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    // Keep the existing phone and TV playback/download actions and progress.
+                    Box(Modifier.weight(1f)) {
+                        if (currentAppLayout().isPhone) {
+                            androidx.compose.runtime.key(folder, chosenSeriesKey) {
+                                DownloadsPhoneContent(
+                                    uiState = uiState.copy(downloads = visibleDownloads),
+                                    onChangeFolder = onChangeFolder,
+                                    onOpen = onOpen,
+                                    onResume = onResume,
+                                    onDelete = onDelete,
+                                    onClearTorrentCache = onClearTorrentCache,
+                                    showStorageControls = false,
+                                )
+                            }
+                        } else {
+                            DownloadsList(
+                                downloads = visibleDownloads,
+                                watchProgressByDownloadId = uiState.watchProgressByDownloadId,
+                                placeholder = when {
+                                    uiState.isLoading -> DownloadsPlaceholder.Loading
+                                    visibleDownloads.isEmpty() -> DownloadsPlaceholder.Empty
+                                    else -> null
+                                },
+                                state = gridState,
+                                header = {},
+                                onOpenClick = onOpen,
+                                onResumeClick = onResume,
+                                onDeleteClick = onDelete,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
         }
-
-        // One list for every state, so the header is the same node while the downloads load and after. A header
-        // composed separately for each state would dispose the focused folder button when loading ends, and the
-        // remote's focus would fall back to the top menu.
-        // The header scrolls with the cards: a card is taller than the space left below a fixed header on a TV,
-        // so its buttons would sit off screen where the remote can't reach them.
-        DownloadsList(
-            downloads = visibleDownloads,
-            watchProgressByDownloadId = uiState.watchProgressByDownloadId,
-            placeholder = when {
-                uiState.isLoading -> DownloadsPlaceholder.Loading
-                visibleDownloads.isEmpty() -> DownloadsPlaceholder.Empty
-                else -> null
-            },
-            state = gridState,
-            header = header,
-            onOpenClick = onOpen,
-            onResumeClick = onResume,
-            onDeleteClick = onDelete,
-            modifier = Modifier.fillMaxSize()
-        )
-      }
-        }
-      }
     }
 
     uiState.deleteConfirmItem?.let { item ->
@@ -296,42 +338,109 @@ internal fun DownloadsContent(
 }
 
 @Composable
-private fun DownloadFolderPicker(
-    folder: DownloadFolder,
-    downloads: List<DownloadItem>,
-    onSelect: (DownloadFolder) -> Unit
+private fun DownloadFolderBackRow(
+    label: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val spacing = LocalAppSpacing.current
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.sm, vertical = spacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+    TvSecondaryButton(
+        onClick = onBack,
+        modifier = modifier.fillMaxWidth()
+            .padding(horizontal = DownloadsHorizontalPadding, vertical = spacing.xs),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = spacing.md, vertical = spacing.chipGap),
+        minHeight = spacing.channelListMinTouchTarget,
+        shape = BrowseShapes.Control
     ) {
-        DownloadFolder.entries.forEach { entry ->
-            val chosen = entry == folder
-            val label = stringResource(if (entry == DownloadFolder.MOVIES)
-                R.string.downloads_section_movies else R.string.sync_section_series)
-            val count = downloadsInFolder(downloads, entry).size
-            TvSecondaryButton(
-                onClick = { onSelect(entry) },
-                modifier = Modifier.weight(1f).semantics { selected = chosen },
-                minHeight = spacing.channelListMinTouchTarget,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = spacing.xs, vertical = spacing.xs)
-            ) {
-                androidx.tv.material3.Icon(
-                    imageVector = if (chosen) Icons.Default.Check else Icons.Default.Folder,
-                    contentDescription = null
+        androidx.tv.material3.Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+        Spacer(Modifier.size(spacing.sm))
+        androidx.tv.material3.Text(text = label, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun DownloadFolderRow(
+    title: String,
+    count: Int,
+    posterUrl: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val spacing = LocalAppSpacing.current
+    TvSecondaryButton(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().padding(horizontal = DownloadsHorizontalPadding),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = spacing.md, vertical = spacing.xs),
+        minHeight = 72.dp,
+        shape = BrowseShapes.Control
+    ) {
+        Box(
+            modifier = Modifier.size(width = 40.dp, height = 58.dp)
+                .clip(RoundedCornerShape(7.dp)).background(AppColors.Surface),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!posterUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = rememberCrossfadeImageModel(posterUrl),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
-                Spacer(Modifier.size(spacing.xs))
-                androidx.tv.material3.Text(
-                    text = label,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                androidx.tv.material3.Text(text = count.toString(), maxLines = 1)
+            } else {
+                androidx.tv.material3.Icon(Icons.Default.Folder, contentDescription = null)
             }
         }
+        Spacer(Modifier.size(spacing.md))
+        androidx.tv.material3.Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        androidx.tv.material3.Text(text = count.toString(), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.size(spacing.sm))
+        androidx.tv.material3.Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
     }
+}
+
+@Composable
+private fun DownloadStorageSettings(
+    uiState: DownloadsUiState,
+    onChangeFolder: () -> Unit,
+    onClearTorrentCache: () -> Unit
+) {
+    val spacing = LocalAppSpacing.current
+    val downloadFolderLabel = uiState.storageConfig.displayName
+        ?: uiState.storageConfig.treeUri
+        ?: stringResource(R.string.download_folder_default)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = DownloadsHorizontalPadding, vertical = spacing.xs),
+        horizontalAlignment = Alignment.End
+    ) {
+        TvSecondaryButton(onClick = onChangeFolder) {
+            androidx.tv.material3.Text(text = stringResource(R.string.download_folder_change))
+        }
+        Text(
+            text = downloadFolderLabel + (uiState.storageConfig.availableBytes?.let { bytes ->
+                val gb = "%.1f".format(bytes / 1e9)
+                if (bytes < 10_000_000_000L) "   •   Bijna vol! Nog $gb GB vrij" else "   •   $gb GB vrij"
+            } ?: ""),
+            style = MaterialTheme.typography.labelSmall,
+            color = AppColors.TextTertiary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.padding(top = spacing.xxs)
+        )
+    }
+    TorrentCacheCard(
+        status = uiState.torrentCacheStatus,
+        isClearing = uiState.isClearingTorrentCache,
+        onClear = onClearTorrentCache,
+        horizontalPadding = DownloadsHorizontalPadding
+    )
 }
 
 @Composable
@@ -708,7 +817,7 @@ private fun DownloadCard(
                         Text(text = stringResource(R.string.download_resume))
                     }
                 }
-                if (!download.isImportedFile) TvTertiaryButton(onClick = onDeleteClick) {
+                TvTertiaryButton(onClick = onDeleteClick) {
                     Text(text = stringResource(R.string.download_delete))
                 }
             }
@@ -804,7 +913,7 @@ private fun DeleteConfirmDialog(
     ConfirmDialog(
         title = stringResource(R.string.downloads_delete_confirm_title),
         message = stringResource(
-            R.string.downloads_delete_confirm_msg,
+            if (item.isImportedFile) R.string.downloads_delete_imported_confirm_msg else R.string.downloads_delete_confirm_msg,
             item.contentName.ifBlank { stringResource(R.string.downloads_item_title) }
         ),
         confirmLabel = stringResource(R.string.downloads_delete_confirm_delete),
