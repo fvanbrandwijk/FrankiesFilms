@@ -126,6 +126,8 @@ class DownloadsViewModelTest {
         assertThat(episode.seriesName).isEqualTo("NL Show (2026)")
         assertThat(episode.season).isEqualTo(1)
         assertThat(episode.episode).isEqualTo(2)
+        assertThat(com.streamvault.domain.model.existingVideoName("Show S1 E2.mkv")?.episode).isEqualTo(2)
+        assertThat(com.streamvault.domain.model.existingVideoName("Show 1x03.mp4")?.episode).isEqualTo(3)
         assertThat(com.streamvault.domain.model.existingVideoName("Movie.MP4")?.extension).isEqualTo("mp4")
         assertThat(com.streamvault.domain.model.existingVideoName("movie.mkv.part")).isNull()
         assertThat(com.streamvault.domain.model.existingVideoName("movie.srt")).isNull()

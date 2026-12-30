@@ -3,6 +3,20 @@ package com.streamvault.feature.system.presentation.downloads
 import com.streamvault.domain.model.DownloadContentType
 import com.streamvault.domain.model.DownloadItem
 
+/** Two virtual folders; the selected video files themselves never move. */
+internal enum class DownloadFolder { MOVIES, SERIES }
+
+internal fun downloadsInFolder(downloads: List<DownloadItem>, folder: DownloadFolder): List<DownloadItem> =
+    downloads.filter {
+        if (folder == DownloadFolder.MOVIES) it.contentType == DownloadContentType.MOVIE
+        else it.contentType == DownloadContentType.SERIES_EPISODE
+    }
+
+internal fun defaultDownloadFolder(downloads: List<DownloadItem>): DownloadFolder =
+    if (downloads.none { it.contentType == DownloadContentType.MOVIE } &&
+        downloads.any { it.contentType == DownloadContentType.SERIES_EPISODE }) DownloadFolder.SERIES
+    else DownloadFolder.MOVIES
+
 /** A headed block of the Downloads screen. */
 internal sealed interface DownloadSection {
     val key: String

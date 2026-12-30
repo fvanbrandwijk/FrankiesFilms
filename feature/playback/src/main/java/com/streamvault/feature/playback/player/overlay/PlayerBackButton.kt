@@ -63,7 +63,7 @@ internal fun PlayerBackButton(
     TvClickableSurface(
         onClick = onClick,
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .testTag("player_back_button")
             .semantics {
                 contentDescription = backButtonDescription

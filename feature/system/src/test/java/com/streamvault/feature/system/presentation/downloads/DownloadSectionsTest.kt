@@ -8,6 +8,16 @@ import org.junit.Test
 class DownloadSectionsTest {
 
     @Test
+    fun virtualFoldersNeverMixMoviesAndSeries() {
+        val film = movie("film")
+        val ep = episode("episode", "Alpha", 1, 1)
+        assertThat(downloadsInFolder(listOf(film, ep), DownloadFolder.MOVIES)).containsExactly(film)
+        assertThat(downloadsInFolder(listOf(film, ep), DownloadFolder.SERIES)).containsExactly(ep)
+        assertThat(defaultDownloadFolder(listOf(ep))).isEqualTo(DownloadFolder.SERIES)
+        assertThat(defaultDownloadFolder(listOf(film, ep))).isEqualTo(DownloadFolder.MOVIES)
+    }
+
+    @Test
     fun episodesAreGroupedBySeriesInWatchingOrderAndMoviesComeLast() {
         val sections = groupDownloads(
             listOf(

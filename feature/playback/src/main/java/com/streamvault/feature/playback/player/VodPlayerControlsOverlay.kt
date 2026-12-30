@@ -1,5 +1,6 @@
 package com.streamvault.feature.playback.player
 
+import com.streamvault.feature.playback.player.overlay.PlayerBackButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,6 +81,8 @@ internal fun VodPlayerControlsOverlay(
     onSetScrubbingMode: (Boolean) -> Unit,
     onSeekPreviewPositionChanged: (Long?) -> Unit,
     onUserInteraction: () -> Unit,
+    showBackButton: Boolean = false,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val spacing = LocalAppSpacing.current
@@ -124,6 +127,9 @@ internal fun VodPlayerControlsOverlay(
                 horizontalArrangement = Arrangement.spacedBy(spacing.xl),
                 verticalAlignment = Alignment.Top
             ) {
+                if (showBackButton) {
+                    PlayerBackButton(onClick = onBack, modifier = Modifier.padding(start = spacing.sm, top = spacing.sm))
+                }
                 Box(modifier = Modifier.weight(1f)) {
                     VodHeader(
                         title = title,

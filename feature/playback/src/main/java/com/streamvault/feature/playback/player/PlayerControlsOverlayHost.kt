@@ -214,6 +214,10 @@ internal fun PlayerControlsOverlayHost(
                 viewModel.refreshControlsAutoHide()
             },
             onBack = onBackToMenu,
+            showBackButton = showBackButton,
+            isCastConnected = isCastConnected,
+            onCast = { viewModel.castCurrentMedia(onOpenCastRouteChooser) },
+            onStopCasting = viewModel::stopCasting,
             onEnterPictureInPicture = onEnterPictureInPicture,
             modifier = modifier
         ) else
@@ -260,6 +264,8 @@ internal fun PlayerControlsOverlayHost(
                 viewModel.notifyUserActivity()
                 viewModel.refreshControlsAutoHide()
             },
+            showBackButton = showBackButton,
+            onBack = onBackToMenu,
             modifier = modifier
         )
         }

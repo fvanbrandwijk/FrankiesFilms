@@ -235,7 +235,8 @@ private fun MoviesScreenBody(
             com.streamvault.core.navigation.AppDestination.Movies,
             stringResource(R.string.nav_movies),
             null,
-            CatalogNavigationChrome.TopBarOverlay,
+            // The custom region controls are fixed above the catalogue and must not sit beneath the floating bar.
+            CatalogNavigationChrome.TopBar,
             true,
             true,
             false

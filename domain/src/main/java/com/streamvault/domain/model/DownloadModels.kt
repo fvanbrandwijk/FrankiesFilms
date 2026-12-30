@@ -119,7 +119,8 @@ fun existingVideoName(filename: String): ExistingVideoName? {
     val extension = filename.substringAfterLast('.', "").lowercase()
     if (extension !in setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "3gp")) return null
     val title = filename.substringBeforeLast('.').trim().takeIf { it.isNotEmpty() } ?: return null
-    val match = Regex("""(?i)\bS(\d{1,3})E(\d{1,4})\b""").find(title)
+    val match = Regex("""(?i)(?<![A-Z0-9])S(\d{1,3})[ ._-]*E(\d{1,4})(?![A-Z0-9])""").find(title)
+        ?: Regex("""(?i)(?<![A-Z0-9])(\d{1,3})x(\d{1,4})(?![A-Z0-9])""").find(title)
     val series = match?.let { title.substring(0, it.range.first).trimEnd(' ', '-', '.', '_').takeIf(String::isNotBlank) }
     return ExistingVideoName(title, extension, series,
         match?.groupValues?.get(1)?.toIntOrNull(), match?.groupValues?.get(2)?.toIntOrNull())

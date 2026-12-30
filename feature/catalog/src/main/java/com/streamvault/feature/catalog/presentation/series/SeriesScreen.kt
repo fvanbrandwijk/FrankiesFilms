@@ -234,7 +234,8 @@ private fun SeriesScreenBody(
             com.streamvault.core.navigation.AppDestination.Series,
             stringResource(R.string.nav_series),
             null,
-            CatalogNavigationChrome.TopBarOverlay,
+            // The custom region controls are fixed above the catalogue and must not sit beneath the floating bar.
+            CatalogNavigationChrome.TopBar,
             true,
             true,
             false

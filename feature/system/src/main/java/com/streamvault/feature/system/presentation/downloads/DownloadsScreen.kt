@@ -37,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +52,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -155,6 +160,9 @@ internal fun DownloadsContent(
     val gridState = rememberLazyListState()
     var deletingId by remember { mutableStateOf<String?>(null) }
     var openingFocusPending by remember { mutableStateOf(true) }
+    var chosenFolderName by rememberSaveable { mutableStateOf<String?>(null) }
+    val folder = chosenFolderName?.let { DownloadFolder.valueOf(it) } ?: defaultDownloadFolder(uiState.downloads)
+    val visibleDownloads = remember(uiState.downloads, folder) { downloadsInFolder(uiState.downloads, folder) }
     LaunchedEffect(deletingId, uiState.downloads) {
         val id = deletingId ?: return@LaunchedEffect
         if (uiState.downloads.none { it.id == id }) {
@@ -171,15 +179,24 @@ internal fun DownloadsContent(
         true,
         false
     ) {
+      Column(Modifier.fillMaxSize()) {
+        DownloadFolderPicker(
+            folder = folder,
+            downloads = uiState.downloads,
+            onSelect = { chosenFolderName = it.name }
+        )
+        Box(Modifier.weight(1f)) {
       if (currentAppLayout().isPhone) {
+        androidx.compose.runtime.key(folder) {
         DownloadsPhoneContent(
-            uiState = uiState,
+            uiState = uiState.copy(downloads = visibleDownloads),
             onChangeFolder = onChangeFolder,
             onOpen = onOpen,
             onResume = onResume,
             onDelete = onDelete,
             onClearTorrentCache = onClearTorrentCache,
         )
+        }
       } else {
         val downloadFolderLabel = uiState.storageConfig.displayName
             ?: uiState.storageConfig.treeUri
@@ -236,11 +253,11 @@ internal fun DownloadsContent(
         // The header scrolls with the cards: a card is taller than the space left below a fixed header on a TV,
         // so its buttons would sit off screen where the remote can't reach them.
         DownloadsList(
-            downloads = uiState.downloads,
+            downloads = visibleDownloads,
             watchProgressByDownloadId = uiState.watchProgressByDownloadId,
             placeholder = when {
                 uiState.isLoading -> DownloadsPlaceholder.Loading
-                uiState.downloads.isEmpty() -> DownloadsPlaceholder.Empty
+                visibleDownloads.isEmpty() -> DownloadsPlaceholder.Empty
                 else -> null
             },
             state = gridState,
@@ -250,6 +267,8 @@ internal fun DownloadsContent(
             onDeleteClick = onDelete,
             modifier = Modifier.fillMaxSize()
         )
+      }
+        }
       }
     }
 
@@ -273,6 +292,45 @@ internal fun DownloadsContent(
             onConfirm = onConfirmClearTorrentCache,
             onDismiss = onDismissClearTorrentCache
         )
+    }
+}
+
+@Composable
+private fun DownloadFolderPicker(
+    folder: DownloadFolder,
+    downloads: List<DownloadItem>,
+    onSelect: (DownloadFolder) -> Unit
+) {
+    val spacing = LocalAppSpacing.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.sm, vertical = spacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
+    ) {
+        DownloadFolder.entries.forEach { entry ->
+            val chosen = entry == folder
+            val label = stringResource(if (entry == DownloadFolder.MOVIES)
+                R.string.downloads_section_movies else R.string.sync_section_series)
+            val count = downloadsInFolder(downloads, entry).size
+            TvSecondaryButton(
+                onClick = { onSelect(entry) },
+                modifier = Modifier.weight(1f).semantics { selected = chosen },
+                minHeight = spacing.channelListMinTouchTarget,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = spacing.xs, vertical = spacing.xs)
+            ) {
+                androidx.tv.material3.Icon(
+                    imageVector = if (chosen) Icons.Default.Check else Icons.Default.Folder,
+                    contentDescription = null
+                )
+                Spacer(Modifier.size(spacing.xs))
+                androidx.tv.material3.Text(
+                    text = label,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                androidx.tv.material3.Text(text = count.toString(), maxLines = 1)
+            }
+        }
     }
 }
 

@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -111,6 +113,10 @@ internal fun VodPlayerControlsPhone(
     onSeekPreviewPositionChanged: (Long?) -> Unit,
     onUserInteraction: () -> Unit,
     onBack: () -> Unit,
+    showBackButton: Boolean = true,
+    isCastConnected: Boolean = false,
+    onCast: () -> Unit = {},
+    onStopCasting: () -> Unit = {},
     onEnterPictureInPicture: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -154,7 +160,7 @@ internal fun VodPlayerControlsPhone(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(spacing.xs)
                 ) {
-                    PlayerPhoneIconButton(
+                    if (showBackButton) PlayerPhoneIconButton(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.player_phone_back),
                         onClick = onBack
@@ -211,6 +217,11 @@ internal fun VodPlayerControlsPhone(
                             VodBadges(badges = badges, container = VodStartBadgeContainer)
                         }
                     }
+                    PlayerPhoneIconButton(
+                        icon = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                        contentDescription = stringResource(if (isCastConnected) R.string.player_stop_casting else R.string.player_cast),
+                        onClick = if (isCastConnected) onStopCasting else onCast
+                    )
                     PlayerPhoneIconButton(
                         icon = Icons.Default.PictureInPictureAlt,
                         contentDescription = stringResource(R.string.player_picture_in_picture),

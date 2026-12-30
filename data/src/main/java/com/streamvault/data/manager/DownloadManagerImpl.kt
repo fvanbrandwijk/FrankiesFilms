@@ -318,9 +318,10 @@ class DownloadManagerImpl @Inject constructor(
                 fun documentKey(uri: Uri): String = try {
                     uri.authority.orEmpty() + ":" + android.provider.DocumentsContract.getDocumentId(uri)
                 } catch (_: IllegalArgumentException) { uri.toString() }
-                val known = downloadDao.getAll().first().mapNotNull { row ->
-                    row.outputUri?.let { documentKey(Uri.parse(it)) }
-                }.toMutableSet()
+                val existing = downloadDao.getAll().first().mapNotNull { row ->
+                    row.outputUri?.let { documentKey(Uri.parse(it)) to row }
+                }.toMap()
+                val known = existing.keys.toMutableSet()
                 val visited = mutableSetOf<String>()
                 val folders = java.util.ArrayDeque<DocumentFile>()
                 folders.add(root)
@@ -340,7 +341,24 @@ class DownloadManagerImpl @Inject constructor(
                         val size = file.length()
                         if (size <= 0L) continue
                         val key = documentKey(file.uri)
-                        if (!known.add(key)) continue
+                        if (!known.add(key)) {
+                            val row = existing[key]
+                            if (row != null && row.id.startsWith(IMPORTED_DOWNLOAD_PREFIX) &&
+                                row.status == DownloadStatus.COMPLETED) {
+                                val updated = row.copy(
+                                    contentType = if (name.episode != null) DownloadContentType.SERIES_EPISODE else DownloadContentType.MOVIE,
+                                    contentName = name.title,
+                                    seriesName = name.seriesName,
+                                    seasonNumber = name.season,
+                                    episodeNumber = name.episode
+                                )
+                                if (updated != row) {
+                                    downloadDao.update(updated)
+                                    count++
+                                }
+                            }
+                            continue
+                        }
                         val id = IMPORTED_DOWNLOAD_PREFIX + UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8))
                         if (downloadDao.getByIdOnce(id) != null) continue
                         // Never register a file currently being transferred by this app.
