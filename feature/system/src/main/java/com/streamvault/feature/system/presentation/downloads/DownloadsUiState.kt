@@ -15,5 +15,6 @@ data class DownloadsUiState(
     val isClearingTorrentCache: Boolean = false,
     val showClearTorrentCacheConfirm: Boolean = false,
     val userMessage: String? = null,
-    val deleteConfirmItem: DownloadItem? = null
+    val deleteConfirmItem: DownloadItem? = null,
+    val watchProgressByDownloadId: Map<String, Float> = emptyMap()
 )

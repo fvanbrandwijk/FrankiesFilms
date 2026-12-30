@@ -8,6 +8,10 @@ import android.os.Build
 import com.google.common.truth.Truth.assertThat
 import com.streamvault.feature.system.R
 import com.streamvault.core.navigation.AppDestination
+import com.streamvault.domain.model.ContentType
+import com.streamvault.domain.model.DownloadStatus
+import com.streamvault.domain.model.PlaybackHistory
+import com.streamvault.domain.model.PlaybackWatchedStatus
 import com.streamvault.domain.model.DownloadSourceType
 import com.streamvault.domain.model.DownloadContentType
 import com.streamvault.domain.model.DownloadItem
@@ -18,6 +22,7 @@ import com.streamvault.domain.model.TorrentCacheClearResult
 import com.streamvault.domain.model.TorrentCacheStatus
 import com.streamvault.domain.manager.TorrentCacheManager
 import com.streamvault.domain.repository.DownloadManager
+import com.streamvault.domain.repository.PlaybackHistoryRepository
 import com.streamvault.feature.system.api.SystemDownloadServiceStarter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -134,6 +139,54 @@ class DownloadsViewModelTest {
     }
 
     @Test
+    fun completedProviderDownloadShowsSavedWatchProgressWhenReturningFromPlayer() = runTest {
+        val item = downloadFixture("movie").copy(
+            outputUri = "content://downloads/movie",
+            status = DownloadStatus.COMPLETED
+        )
+        val manager = RecordingDownloadManager().apply { downloads.value = listOf(item) }
+        val repository = mock<PlaybackHistoryRepository>()
+        val history = PlaybackHistory(
+            contentId = item.contentId,
+            contentType = ContentType.MOVIE,
+            providerId = item.providerId,
+            title = item.contentName,
+            streamUrl = item.streamUrl,
+            resumePositionMs = 25_000L,
+            totalDurationMs = 100_000L
+        )
+        whenever(repository.getPlaybackHistory(42L, ContentType.MOVIE, 7L, null, null, null))
+            .thenReturn(history)
+        val viewModel = createViewModel(manager, history = repository)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.watchProgressByDownloadId).containsEntry("movie", 0.25f)
+
+        whenever(repository.getPlaybackHistory(42L, ContentType.MOVIE, 7L, null, null, null))
+            .thenReturn(history.copy(resumePositionMs = 0L, watchedStatus = PlaybackWatchedStatus.COMPLETED_AUTO))
+        viewModel.refreshWatchProgress()
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.watchProgressByDownloadId).containsEntry("movie", 1f)
+
+        manager.downloads.value = emptyList()
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.watchProgressByDownloadId).isEmpty()
+    }
+
+    @Test
+    fun transferProgressAndNonCatalogDownloadsDoNotMasqueradeAsWatchProgress() = runTest {
+        val manager = RecordingDownloadManager().apply {
+            downloads.value = listOf(
+                downloadFixture("pending").copy(status = DownloadStatus.DOWNLOADING, bytesWritten = 25L, totalBytes = 100L),
+                downloadFixture("addon").copy(status = DownloadStatus.COMPLETED, sourceType = DownloadSourceType.DIRECT_URL,
+                    outputUri = "content://downloads/addon")
+            )
+        }
+        val viewModel = createViewModel(manager)
+        advanceUntilIdle()
+        assertThat(viewModel.uiState.value.watchProgressByDownloadId).isEmpty()
+    }
+
+    @Test
     fun resumeUsesSelectedIdAndPublishesMessage() = runTest {
         val manager = RecordingDownloadManager()
         val viewModel = createViewModel(manager)
@@ -221,8 +274,10 @@ class DownloadsViewModelTest {
 
     private fun createViewModel(
         manager: RecordingDownloadManager,
-        application: Context = mock()
+        application: Context = mock(),
+        history: PlaybackHistoryRepository = mock()
     ): DownloadsViewModel {
+        whenever(history.syncableHistoryChanges).thenReturn(kotlinx.coroutines.flow.emptyFlow())
         whenever(application.getString(R.string.downloads_deleted)).thenReturn("Downloads deleted")
         whenever(application.getString(R.string.downloads_resumed)).thenReturn("Downloads resumed")
         whenever(application.getString(R.string.torrent_cache_cleared)).thenReturn("Temporary cache cleared.")
@@ -242,7 +297,8 @@ class DownloadsViewModelTest {
                 override suspend fun clearCache() = TorrentCacheClearResult.CLEARED
             },
             application = application,
-            downloadServiceStarter = serviceStarter
+            downloadServiceStarter = serviceStarter,
+            playbackHistoryRepository = history
         )
     }
 
@@ -266,7 +322,7 @@ class DownloadsViewModelTest {
     )
 
     private class RecordingDownloadManager : DownloadManager {
-        private val downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
+        val downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
         private val storage = MutableStateFlow(DownloadStorageConfig())
         val deletedIds = mutableListOf<String>()
         val resumedIds = mutableListOf<String>()

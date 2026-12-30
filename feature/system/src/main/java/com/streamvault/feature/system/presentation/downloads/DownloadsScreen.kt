@@ -95,7 +95,10 @@ fun DownloadsScreen(
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START) viewModel.refreshTorrentCacheStatus()
+            if (event == Lifecycle.Event.ON_START) {
+                viewModel.refreshTorrentCacheStatus()
+                viewModel.refreshWatchProgress()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -230,6 +233,7 @@ internal fun DownloadsContent(
         // so its buttons would sit off screen where the remote can't reach them.
         DownloadsList(
             downloads = uiState.downloads,
+            watchProgressByDownloadId = uiState.watchProgressByDownloadId,
             placeholder = when {
                 uiState.isLoading -> DownloadsPlaceholder.Loading
                 uiState.downloads.isEmpty() -> DownloadsPlaceholder.Empty
@@ -411,6 +415,7 @@ private fun Modifier.coverListFocusRoom(): Modifier = layout { measurable, const
 @Composable
 private fun DownloadsList(
     downloads: List<DownloadItem>,
+    watchProgressByDownloadId: Map<String, Float>,
     placeholder: DownloadsPlaceholder?,
     state: LazyListState,
     header: @Composable () -> Unit,
@@ -469,6 +474,7 @@ private fun DownloadsList(
                         row.forEach { download ->
                             DownloadCard(
                                 download = download,
+                                watchProgress = watchProgressByDownloadId[download.id] ?: 0f,
                                 onOpenClick = { onOpenClick(download) },
                                 onResumeClick = { onResumeClick(download) },
                                 onDeleteClick = { onDeleteClick(download) },
@@ -510,6 +516,7 @@ private fun DownloadSectionHeading(section: DownloadSection) {
 @Composable
 private fun DownloadCard(
     download: DownloadItem,
+    watchProgress: Float,
     onOpenClick: () -> Unit,
     onResumeClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -597,6 +604,17 @@ private fun DownloadCard(
                 )
             }
 
+            if (download.status == DownloadStatus.COMPLETED && watchProgress > 0f) {
+                // Separate from byte-transfer progress: this bar is the saved viewing position.
+                val spacing = LocalAppSpacing.current
+                LinearProgressIndicator(
+                    progress = { watchProgress },
+                    modifier = Modifier.fillMaxWidth().padding(top = spacing.xs),
+                    color = AppColors.Brand,
+                    trackColor = AppColors.SurfaceElevated,
+                    drawStopIndicator = {}
+                )
+            }
             DownloadProgress(status = download.status, progress = progress)
 
             download.totalBytes?.let { size ->

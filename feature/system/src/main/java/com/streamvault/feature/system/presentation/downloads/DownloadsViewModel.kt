@@ -11,11 +11,16 @@ import androidx.lifecycle.viewModelScope
 import com.streamvault.feature.system.R
 import com.streamvault.core.navigation.AppDestination
 import com.streamvault.core.navigation.PlayerNavigationRequest
+import com.streamvault.domain.model.ContentType
+import com.streamvault.domain.model.DownloadContentType
+import com.streamvault.domain.model.DownloadStatus
+import com.streamvault.domain.model.PlaybackWatchedStatus
 import com.streamvault.domain.model.DownloadItem
 import com.streamvault.domain.model.DownloadSourceType
 import com.streamvault.domain.model.Result
 import com.streamvault.domain.model.TorrentCacheClearResult
 import com.streamvault.domain.repository.DownloadManager
+import com.streamvault.domain.repository.PlaybackHistoryRepository
 import com.streamvault.domain.manager.TorrentCacheManager
 import com.streamvault.feature.system.api.SystemDownloadServiceStarter
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -24,6 +29,10 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
@@ -38,11 +47,14 @@ class DownloadsViewModel @Inject constructor(
     private val downloadManager: DownloadManager,
     private val torrentCacheManager: TorrentCacheManager,
     @param:ApplicationContext private val application: Context,
-    private val downloadServiceStarter: SystemDownloadServiceStarter
+    private val downloadServiceStarter: SystemDownloadServiceStarter,
+    private val playbackHistoryRepository: PlaybackHistoryRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DownloadsUiState())
     val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
+
+    private val watchProgressRefresh = MutableStateFlow(0L)
 
     init {
         viewModelScope.launch {
@@ -59,7 +71,63 @@ class DownloadsViewModel @Inject constructor(
             }
         }
 
+        // Only completed provider downloads have the exact catalog identity used by
+        // the built-in player when saving or restoring its playback position.
+        viewModelScope.launch {
+            val completedDownloads = uiState.map { state ->
+                state.downloads.filter {
+                    it.status == DownloadStatus.COMPLETED &&
+                        it.sourceType == DownloadSourceType.PROVIDER &&
+                        !it.outputUri.isNullOrBlank()
+                }
+            }.distinctUntilChanged()
+            combine(completedDownloads, watchProgressRefresh) { items, _ -> items }
+                .collectLatest { items ->
+                    val progress = buildMap<String, Float> {
+                        for (item in items) {
+                            val contentType = when (item.contentType) {
+                                DownloadContentType.MOVIE -> ContentType.MOVIE
+                                DownloadContentType.SERIES_EPISODE -> ContentType.SERIES_EPISODE
+                            }
+                            val history = runSuspendCatching {
+                                playbackHistoryRepository.getPlaybackHistory(
+                                    contentId = item.contentId,
+                                    contentType = contentType,
+                                    providerId = item.providerId,
+                                    seriesId = item.seriesId,
+                                    seasonNumber = item.seasonNumber,
+                                    episodeNumber = item.episodeNumber
+                                )
+                            }.getOrNull() ?: continue
+                            val fraction = if (
+                                history.watchedStatus != PlaybackWatchedStatus.IN_PROGRESS
+                            ) {
+                                1f
+                            } else if (history.totalDurationMs > 0L) {
+                                (history.resumePositionMs.toDouble() /
+                                    history.totalDurationMs.toDouble()).coerceIn(0.0, 1.0).toFloat()
+                            } else {
+                                0f
+                            }
+                            if (fraction > 0f) put(item.id, fraction)
+                        }
+                    }
+                    _uiState.update { it.copy(watchProgressByDownloadId = progress) }
+                }
+        }
+
+        viewModelScope.launch {
+            playbackHistoryRepository.syncableHistoryChanges.collect {
+                refreshWatchProgress()
+            }
+        }
+
         refreshTorrentCacheStatus()
+    }
+
+    /** Re-read the existing watch history when returning from the local player. */
+    fun refreshWatchProgress() {
+        watchProgressRefresh.update { it + 1L }
     }
 
     /**
