@@ -51,7 +51,10 @@ class CastAudioBridgeSource(
     val audioLanguage: String?,
     /** Stops the phone's own playback first, so the provider sees a single connection. */
     val releaseLocalPlayback: () -> Unit
-)
+) {
+    /** A local MKV/TS can need HLS remuxing even when the audio itself is supported. */
+    internal var localContainerCompatibilityOnly: Boolean = false
+}
 
 enum class CastPlaybackReportMode {
     NONE,

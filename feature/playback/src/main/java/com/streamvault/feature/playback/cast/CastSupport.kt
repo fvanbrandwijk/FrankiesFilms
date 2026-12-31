@@ -75,3 +75,17 @@ internal fun resolveCastRequest(request: CastMediaRequest, rewrittenUrl: String)
         hlsSegmentFormat = segmentFormat.takeIf { isHls }
     )
 }
+
+/** The phone's file server replaces the inaccessible Android URI, not the provider URL. */
+internal fun localVideoCastRequest(
+    request: CastMediaRequest,
+    lanUrl: String,
+    mimeType: String
+): CastMediaRequest = request.copy(
+    url = lanUrl,
+    mimeType = mimeType,
+    artworkUrl = request.artworkUrl?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) },
+    rewriteRequiredReason = null,
+    headers = emptyMap(),
+    hlsSegmentFormat = null
+)

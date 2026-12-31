@@ -165,4 +165,81 @@ class CastMediaServerTest {
         )
         assertThat(prepared.map { it.url }).containsExactly("https://cdn.test/a.vtt")
     }
+
+    @Test
+    fun `local download remains accessible while subtitles are published or cleared`() {
+        val bytes = ByteArray(24) { it.toByte() }
+        val video = CastLocalVideo(bytes.size.toLong(), "video/mp4") { start, count, output, active ->
+            if (active()) output.write(bytes, start.toInt(), count.toInt())
+        }
+        val url = server.publishLocalVideo(video)!!
+        assertThat(URL(url).path.removePrefix("/cast-local/")).hasLength(32)
+        val subtitle = server.publish(listOf("WEBVTT"))!!.single()
+        val get = URL(url).openConnection() as HttpURLConnection
+        get.setRequestProperty("Range", "bytes=5-9")
+        assertThat(get.responseCode).isEqualTo(206)
+        assertThat(get.getHeaderField("Content-Range")).isEqualTo("bytes 5-9/24")
+        assertThat(get.getHeaderField("Accept-Ranges")).isEqualTo("bytes")
+        assertThat(get.getHeaderField("Access-Control-Allow-Origin")).isEqualTo("*")
+        assertThat(get.inputStream.readBytes().toList()).containsExactlyElementsIn(bytes.slice(5..9)).inOrder()
+        val head = URL(url).openConnection() as HttpURLConnection
+        head.requestMethod = "HEAD"
+        assertThat(head.responseCode).isEqualTo(200)
+        assertThat(head.getHeaderField("Content-Length")).isEqualTo("24")
+        assertThat(head.contentType).isEqualTo("video/mp4")
+        val suffix = URL(url).openConnection() as HttpURLConnection
+        suffix.setRequestProperty("Range", "bytes=-4")
+        assertThat(suffix.responseCode).isEqualTo(206)
+        assertThat(suffix.inputStream.readBytes().toList()).containsExactlyElementsIn(bytes.takeLast(4)).inOrder()
+        val invalid = URL(url).openConnection() as HttpURLConnection
+        invalid.setRequestProperty("Range", "bytes=25-")
+        assertThat(invalid.responseCode).isEqualTo(416)
+        assertThat(invalid.getHeaderField("Content-Range")).isEqualTo("bytes */24")
+        assertThat((URL(subtitle).openConnection() as HttpURLConnection).responseCode).isEqualTo(200)
+        server.clearSubtitles()
+        val full = URL(url).openConnection() as HttpURLConnection
+        assertThat(full.inputStream.readBytes().toList()).containsExactlyElementsIn(bytes.toList()).inOrder()
+        server.publish(listOf("WEBVTT"))
+        server.clearLocalVideo()
+        assertThat((URL(url).openConnection() as HttpURLConnection).responseCode).isEqualTo(404)
+    }
+
+    @Test
+    fun `local download uses actual served address and MIME instead of provider URL`() {
+        val request = CastMediaRequest(
+            url = "content://downloads/movie",
+            title = "Local test",
+            startPositionMs = 12345,
+            rewriteRequiredReason = com.streamvault.feature.playback.api.CastRewriteRequiredReason.LOCAL_URI
+        )
+        val served = localVideoCastRequest(request, "http://192.0.2.1:5000/cast-local/token", "video/mp4")
+        assertThat(served.url).isEqualTo("http://192.0.2.1:5000/cast-local/token")
+        assertThat(served.mimeType).isEqualTo("video/mp4")
+        assertThat(served.requiresCastRewrite).isFalse()
+        assertThat(served.startPositionMs).isEqualTo(12345L)
+        assertThat(castLocalVideoMimeType("example.mkv", "application/octet-stream")).isEqualTo("video/x-matroska")
+    }
+
+    @Test
+    fun `subtitle extraction failure does not discard sidecars or stop a downloaded video`() = runTest {
+        val video = CastLocalVideo(8L, "video/mp4") { _, count, output, active ->
+            if (active()) output.write(ByteArray(count.toInt()))
+        }
+        val url = server.publishLocalVideo(video)!!
+        val preparer = CastSubtitlePreparer(
+            loader = { ByteArray(1) },
+            server = server,
+            converter = { _, _, _ -> "WEBVTT" },
+            embeddedReader = { throw IllegalStateException("Unreadable subtitle container") }
+        )
+        val prepared = preparer.prepare(
+            CastMediaRequest(
+                url = "content://downloads/movie",
+                title = "Local test",
+                subtitleTracks = listOf(CastSubtitleTrack("file:///cache/nl.srt", "", "nl"))
+            )
+        )
+        assertThat(prepared).hasSize(1)
+        assertThat((URL(url).openConnection() as HttpURLConnection).inputStream.readBytes()).hasLength(8)
+    }
 }

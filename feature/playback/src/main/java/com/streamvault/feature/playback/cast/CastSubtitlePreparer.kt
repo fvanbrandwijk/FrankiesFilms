@@ -17,6 +17,7 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -61,11 +62,11 @@ class CastSubtitlePreparer internal constructor(
             .take(MAX_SUBTITLE_TRACKS)
         val external = coroutineScope {
             candidates.map { track ->
-                async { convert(track)?.let { document -> track to document } }
+                async { optionalSubtitle { convert(track) }?.let { document -> track to document } }
             }.awaitAll().filterNotNull()
         }
         val embedded = if (!request.isLive && isLocalSubtitleMedia(request.url)) {
-            embeddedReader(request.url).map { document ->
+            optionalSubtitle { embeddedReader(request.url) }.orEmpty().map { document ->
                 CastSubtitleTrack(
                     url = "embedded:${document.track.number}",
                     mimeType = CAST_MIME_VTT,
@@ -76,7 +77,7 @@ class CastSubtitlePreparer internal constructor(
         } else emptyList()
         // Keep a selected sidecar first, then local embedded tracks; use the receiver's text track menu.
         val converted = (external + embedded).take(MAX_SUBTITLE_TRACKS)
-        val urls = server.publish(converted.map { it.second })
+        val urls = optionalSubtitle { server.publish(converted.map { it.second }) }
         if (urls == null) {
             Log.w(TAG, "No local network address for cast subtitles; sending direct links only")
             return@withContext directlyFetchable(candidates)
@@ -89,6 +90,16 @@ class CastSubtitlePreparer internal constructor(
     }
 
     fun stop() = server.clearSubtitles()
+
+    /** A broken subtitle or non-seekable file must never abort video playback. */
+    private suspend fun <T> optionalSubtitle(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Cast subtitle preparation skipped: ${e.javaClass.simpleName}")
+        null
+    }
 
     private suspend fun convert(track: CastSubtitleTrack): String? {
         val data = try {

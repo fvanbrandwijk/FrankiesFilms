@@ -3,6 +3,7 @@ package com.streamvault.feature.playback.player
 import androidx.lifecycle.viewModelScope
 import com.streamvault.feature.playback.R
 import com.streamvault.domain.model.ContentType
+import com.streamvault.domain.model.CastAudioConversionPreference
 import com.streamvault.domain.model.ExactRecordingAlarmAccessException
 import com.streamvault.domain.model.RecordingRecurrence
 import com.streamvault.domain.model.RecordingRequest
@@ -65,21 +66,28 @@ fun PlayerViewModel.castCurrentMedia(onRouteSelectionRequired: () -> Unit) {
         }
 
         val streamInfo = (result as PlayerCastRequestResult.Success).streamInfo
+        val conversionPreference = playerPreferencesCoordinator.castAudioConversionPreference.first()
         val convertAudio = streamInfo != null && shouldConvertCastAudio(
-            preference = playerPreferencesCoordinator.castAudioConversionPreference.first(),
+            preference = conversionPreference,
             audioMimeType = playingAudioMimeType,
             videoMimeType = playingVideoMimeType,
             isLive = request.isLive,
             vodDurationMs = vodDurationMs,
             previousCastConverted = lastCastConvertedAudio
         )
-        val bridgeSource = streamInfo?.takeIf { convertAudio }?.let {
+        // Legacy Cast receivers do not reliably accept MKV/raw TS directly. The existing
+        // AAC/HLS bridge can remux compatible local H.264/H.265 files; keep the real file
+        // as fallback, and respect explicit audio-conversion preferences.
+        val localContainerCompatibility = !request.isLive && isLocalMediaUrl(request.url) &&
+            conversionPreference == CastAudioConversionPreference.CONVERT_UNSUPPORTED &&
+            vodDurationMs != null && playingVideoMimeType in setOf("video/avc", "video/hevc")
+        val bridgeSource = streamInfo?.takeIf { convertAudio || localContainerCompatibility }?.let {
             CastAudioBridgeSource(
                 streamInfo = it,
                 durationMs = vodDurationMs.takeIf { !request.isLive },
                 audioLanguage = audioLanguage,
                 releaseLocalPlayback = ::releaseLocalPlaybackForCast
-            )
+            ).apply { localContainerCompatibilityOnly = !convertAudio }
         }
         // Warn about audio the TV may not play only when the phone does not convert it.
         castUnsupportedAudioFormat = unsupportedAudioFormat.takeIf { bridgeSource == null }
