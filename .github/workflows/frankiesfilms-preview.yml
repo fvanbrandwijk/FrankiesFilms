@@ -95,13 +95,34 @@ jobs:
           set -euo pipefail
           if gh run download 52916830783 -n FrankiesFilms-persistent-preview -D "$RUNNER_TEMP/preview6"; then
             signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
-            cert() {
-              "$signer" verify --print-certs "$1" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}'
-            }
-            old=$(cert "$RUNNER_TEMP/preview6/FrankiesFilm-preview-signed.apk")
-            new=$(cert "$RUNNER_TEMP/frankies-signed/FrankiesFilm-preview-signed.apk")
-            test -n "$old" && test "$old" = "$new" || exit 1
-            echo "Preview certificate matches 1.3.0.6 ($new)" >> "$GITHUB_STEP_SUMMARY"
+            old=$(find "$RUNNER_TEMP/preview6" -name '*.apk' -print -quit)
+            new="$RUNNER_TEMP/frankies-signed/FrankiesFilm-preview-signed.apk"
+            test -f "$old" || { echo "::error::Missing 1.3.0.6 APK"; exit 1; }
+            jar="$(dirname "$signer")/lib/apksigner.jar"
+            cat > "$RUNNER_TEMP/VerifyPreview.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          class VerifyPreview {
+              static String certificate(String path) throws Exception {
+                  var result = new ApkVerifier.Builder(new File(path)).build().verify();
+                  if (!result.isVerified() || result.getSignerCertificates().size() != 1)
+                      throw new IllegalStateException("Expected a verified single-signer APK");
+                  byte[] encoded = result.getSignerCertificates().get(0).getEncoded();
+                  return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded));
+              }
+              public static void main(String[] args) throws Exception {
+                  String old = certificate(args[0]), current = certificate(args[1]);
+                  if (!old.equals(current)) {
+                      System.out.println("::error::Preview signing mismatch " + old + " vs " + current);
+                      System.exit(1);
+                  }
+                  System.out.println("::notice::Preview certificate matches 1.3.0.6 " + current);
+              }
+          }
+          JAVA
+            java -cp "$jar" "$RUNNER_TEMP/VerifyPreview.java" "$old" "$new"
           else
             echo "::warning::Previous preview unavailable for certificate comparison"
           fi
