@@ -33,7 +33,7 @@ jobs:
               grep -E '^e: |^error:|^> Task .* FAILED|^\* What went wrong:|^> |^Caused by:' preview-build.log | tail -70 || true
               echo '~~~'
             } >> "$GITHUB_STEP_SUMMARY"
-            message=$(grep -m1 -E '^e: |^error:|^> Task .* FAILED|^> ' preview-build.log || true)
+            message=$(grep -m1 -E '^e: |^error:|^> Task .* FAILED|^.*Test > .* FAILED' preview-build.log || true)
             if [ -n "$message" ]; then
               message=${message//%/%25}
               echo "::error title=Gradle build::${message:0:1000}"
