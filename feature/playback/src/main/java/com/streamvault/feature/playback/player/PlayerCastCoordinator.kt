@@ -38,6 +38,9 @@ class PlayerCastCoordinator @Inject constructor(
     /** Position the receiver reached for the VOD item, once; null for live or unknown. */
     internal fun consumeRemotePositionMs(): Long? = castManager.consumeRemotePositionMs()
 
+    internal fun selectReceiverSubtitle(enabled: Boolean, language: String?, label: String?) =
+        castManager.selectReceiverSubtitle(enabled, language, label)
+
     internal fun stopCasting() {
         loadJobs.cancel()
         castManager.stopCasting()
@@ -59,3 +62,4 @@ class PlayerCastCoordinator @Inject constructor(
         startPositionMs = startPositionMs
     )
 }
+

@@ -2,6 +2,11 @@ package com.streamvault.feature.playback.cast
 
 import android.content.Context
 import android.util.Log
+import android.net.Uri
+import android.os.SystemClock
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.isActive
+import com.streamvault.feature.playback.api.CastMediaRequest
 import com.streamvault.feature.playback.api.CastSubtitleTrack
 import com.streamvault.player.SubtitleWebVttConverter
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -29,7 +34,8 @@ import okhttp3.Request
 class CastSubtitlePreparer internal constructor(
     private val loader: CastSubtitleLoader,
     private val server: CastMediaServer,
-    private val converter: (ByteArray, String?, String?) -> String?
+    private val converter: (ByteArray, String?, String?) -> String?,
+    private val embeddedReader: suspend (String) -> List<MatroskaCastSubtitles.Document> = { emptyList() }
 ) {
     @Inject
     constructor(
@@ -39,35 +45,47 @@ class CastSubtitlePreparer internal constructor(
     ) : this(
         loader = DefaultCastSubtitleLoader(context, okHttpClient),
         server = server,
-        converter = SubtitleWebVttConverter::toWebVtt
+        converter = SubtitleWebVttConverter::toWebVtt,
+        embeddedReader = { url -> readLocalEmbeddedSubtitles(context, url) }
     )
 
     /**
      * Returns the tracks to send, pointing at the phone's copies. When the phone cannot serve
      * them (no local network address), falls back to the links the receiver can fetch itself.
      */
-    suspend fun prepare(tracks: List<CastSubtitleTrack>): List<CastSubtitleTrack> = withContext(Dispatchers.IO) {
+    suspend fun prepare(request: CastMediaRequest): List<CastSubtitleTrack> = withContext(Dispatchers.IO) {
+        val tracks = request.subtitleTracks
         // The subtitle the phone shows goes first, so it survives the de-duplication and the cap.
         val candidates = tracks.sortedByDescending { it.selected }
             .distinctBy { it.url.trim() }
             .take(MAX_SUBTITLE_TRACKS)
-        if (candidates.isEmpty()) {
-            server.publish(emptyList())
-            return@withContext emptyList()
-        }
-        val converted = coroutineScope {
+        val external = coroutineScope {
             candidates.map { track ->
                 async { convert(track)?.let { document -> track to document } }
             }.awaitAll().filterNotNull()
         }
+        val embedded = if (!request.isLive && isLocalSubtitleMedia(request.url)) {
+            embeddedReader(request.url).map { document ->
+                CastSubtitleTrack(
+                    url = "embedded:${document.track.number}",
+                    mimeType = CAST_MIME_VTT,
+                    language = document.track.language,
+                    label = document.track.label ?: document.track.language
+                ) to document.webVtt
+            }
+        } else emptyList()
+        // Keep a selected sidecar first, then local embedded tracks; use the receiver's text track menu.
+        val converted = (external + embedded).take(MAX_SUBTITLE_TRACKS)
         val urls = server.publish(converted.map { it.second })
         if (urls == null) {
             Log.w(TAG, "No local network address for cast subtitles; sending direct links only")
             return@withContext directlyFetchable(candidates)
         }
-        converted.zip(urls) { (track, _), url ->
+        val served = converted.zip(urls) { (track, _), url ->
             track.copy(url = url, mimeType = CAST_MIME_VTT, headers = emptyMap())
         }
+        val convertedUrls = converted.mapTo(hashSetOf()) { it.first.url }
+        served + directlyFetchable(candidates.filterNot { it.url in convertedUrls })
     }
 
     fun stop() = server.clearSubtitles()
@@ -77,6 +95,10 @@ class CastSubtitlePreparer internal constructor(
             loader.load(track) ?: return null
         } catch (e: IOException) {
             Log.w(TAG, "Cast subtitle unavailable: ${e.javaClass.simpleName}")
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        } catch (_: SecurityException) {
             return null
         }
         return converter(data, track.mimeType.takeIf { it.isNotBlank() }, track.url)
@@ -109,6 +131,7 @@ internal class DefaultCastSubtitleLoader(
         return when (url.substringBefore("://", missingDelimiterValue = "").lowercase()) {
             "http", "https" -> download(url, track.headers)
             "file" -> readAppFile(url)
+            "content" -> readContentFile(url)
             else -> null
         }
     }
@@ -123,6 +146,13 @@ internal class DefaultCastSubtitleLoader(
             if (body.contentLength() > MAX_SUBTITLE_BYTES) return null
             return body.byteStream().readAtMost(MAX_SUBTITLE_BYTES)
         }
+    }
+
+    /** Android grants access to files selected with the system file picker. */
+    private fun readContentFile(url: String): ByteArray? = try {
+        context.contentResolver.openInputStream(Uri.parse(url))?.use { it.readAtMost(MAX_SUBTITLE_BYTES) }
+    } catch (_: SecurityException) {
+        null
     }
 
     /** Only files in this app's own storage, where downloaded and picked subtitles are kept. */
@@ -158,4 +188,33 @@ private fun InputStream.readNBytesCompat(max: Long): ByteArray {
         total += read
     }
     return out.toByteArray()
+}
+
+
+private fun isLocalSubtitleMedia(url: String): Boolean =
+    url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)
+
+/** Read only the current local video, with its existing Android storage permission. */
+private suspend fun readLocalEmbeddedSubtitles(context: Context, url: String): List<MatroskaCastSubtitles.Document> {
+    if (!isLocalSubtitleMedia(url)) return emptyList()
+    val job = coroutineContext
+    val deadline = SystemClock.elapsedRealtime() + 25_000L
+    return try {
+        context.contentResolver.openAssetFileDescriptor(Uri.parse(url), "r")?.use { asset ->
+            asset.createInputStream().use { stream ->
+                val channel = stream.channel
+                val offset = asset.startOffset
+                val length = asset.declaredLength.takeIf { it >= 0 } ?: (channel.size() - offset)
+                MatroskaCastSubtitles.read(channel, offset, length) {
+                    !job.isActive || SystemClock.elapsedRealtime() >= deadline
+                }
+            }
+        }.orEmpty()
+    } catch (_: IOException) {
+        emptyList()
+    } catch (_: SecurityException) {
+        emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    }
 }

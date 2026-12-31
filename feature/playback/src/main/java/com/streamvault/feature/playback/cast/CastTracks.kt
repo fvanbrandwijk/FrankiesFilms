@@ -57,7 +57,9 @@ internal fun castableSubtitleTracks(
     }.distinctBy { it.url.trim() }
     if (!preferences.subtitlesEnabled) return castable.map { it.copy(selected = false) }
     val selectedIndex = castable.indexOfFirst { it.selected }.takeIf { it >= 0 }
-        ?: castable.indexOfFirst { castLanguagesMatch(it.language, preferences.subtitleLanguage) }
+        ?: castable.indexOfFirst { castLanguagesMatch(it.language, preferences.subtitleLanguage) }.takeIf { it >= 0 }
+        ?: castable.indices.firstOrNull().takeIf { normalizedLanguage(preferences.subtitleLanguage) == null }
+        ?: -1
     return castable.mapIndexed { index, track -> track.copy(selected = index == selectedIndex) }
 }
 
@@ -172,3 +174,4 @@ internal fun shouldConvertCastAudio(
     if (castUnsupportedAudioFormatName(audio) == null) return false
     return !(preference == CastAudioConversionPreference.KEEP_DOLBY && isDolbyAudioMimeType(audio))
 }
+

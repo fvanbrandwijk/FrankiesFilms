@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.mediarouter.media.MediaRouteSelector
 import com.google.android.gms.cast.CastMediaControlIntent
@@ -126,7 +127,7 @@ class CastManager @Inject constructor(
         val contentId: String,
         val preferences: CastTrackPreferences,
         val selectedSideloadedTrackId: Long?,
-        var statusUpdatesLeft: Int
+        val deadlineMs: Long
     )
 
     private var pendingTrackSelection: PendingTrackSelection? = null
@@ -146,30 +147,46 @@ class CastManager @Inject constructor(
             contentId = request.url,
             preferences = request.trackPreferences,
             selectedSideloadedTrackId = selectedSideloadedTrackId,
-            statusUpdatesLeft = TRACK_SELECTION_STATUS_UPDATES
+            deadlineMs = SystemClock.elapsedRealtime() + TRACK_SELECTION_WAIT_MS
         )
         client.registerCallback(trackSelectionCallback)
+        mainHandler.removeCallbacks(trackSelectionPoll)
+        mainHandler.postDelayed(trackSelectionPoll, TRACK_SELECTION_POLL_MS)
         applyPendingTrackSelection()
     }
 
+    private val trackSelectionPoll = object : Runnable {
+        override fun run() {
+            applyPendingTrackSelection()
+            if (pendingTrackSelection != null) mainHandler.postDelayed(this, TRACK_SELECTION_POLL_MS)
+        }
+    }
+
     private fun clearPendingTrackSelection() {
+        mainHandler.removeCallbacks(trackSelectionPoll)
         pendingTrackSelection?.client?.unregisterCallback(trackSelectionCallback)
         pendingTrackSelection = null
     }
 
     private fun applyPendingTrackSelection() {
         val pending = pendingTrackSelection ?: return
-        val status = pending.client.mediaStatus ?: return
-        val mediaInfo = status.mediaInfo ?: return
-        if (mediaInfo.contentId != pending.contentId) {
-            // The receiver now plays something else: this choice no longer applies.
-            clearPendingTrackSelection()
+        val expired = SystemClock.elapsedRealtime() >= pending.deadlineMs
+        val status = pending.client.mediaStatus
+        val mediaInfo = status?.mediaInfo
+        if (status == null || mediaInfo == null || mediaInfo.contentId != pending.contentId) {
+            // A load can complete before the receiver replaces its previous status.
+            if (expired) clearPendingTrackSelection()
             return
         }
         val tracks = mediaInfo.mediaTracks.orEmpty().map { it.toReceiverTrack() }
-        val hasEmbeddedTracks = tracks.any { it.id < SIDELOADED_SUBTITLE_TRACK_ID_BASE }
-        pending.statusUpdatesLeft -= 1
-        if (!hasEmbeddedTracks && pending.statusUpdatesLeft > 0) return
+        val textReady = tracks.any {
+            it.type == CastReceiverTrackType.TEXT &&
+                (it.id == pending.selectedSideloadedTrackId ||
+                    pending.preferences.subtitleLanguage.isNullOrBlank() ||
+                    castLanguagesMatch(it.language, pending.preferences.subtitleLanguage))
+        }
+        // Audio/video metadata often precedes the HLS subtitle renditions.
+        if (!expired && (tracks.isEmpty() || (pending.preferences.subtitlesEnabled && !textReady))) return
         clearPendingTrackSelection()
         val activeIds = chooseCastActiveTrackIds(
             tracks = tracks,
@@ -309,7 +326,7 @@ class CastManager @Inject constructor(
             Log.w(TAG, "Cast request has no receiver-safe URL (rewrite or HLS required)")
             return CastStartResult.UNSUPPORTED
         }
-        val subtitleTracks = subtitlePreparer.prepare((receiverRequest ?: request).subtitleTracks)
+        val subtitleTracks = subtitlePreparer.prepare(request)
         val pending = PendingCast(
             title = request.title,
             direct = receiverRequest?.copy(subtitleTracks = subtitleTracks),
@@ -329,6 +346,31 @@ class CastManager @Inject constructor(
             }
         } else {
             CastStartResult.ROUTE_SELECTION_REQUIRED
+        }
+    }
+
+    /** Change the receiver's text track without replacing its audio/video selection. */
+    fun selectReceiverSubtitle(enabled: Boolean, language: String?, label: String?) {
+        val client = castContext?.sessionManager?.currentCastSession?.remoteMediaClient ?: return
+        val status = client.mediaStatus ?: return
+        val tracks = status.mediaInfo?.mediaTracks.orEmpty()
+        val textTracks = tracks.filter { it.type == MediaTrack.TYPE_TEXT }
+        val chosen = if (enabled) {
+            textTracks.firstOrNull { label != null && it.name == label &&
+                (language.isNullOrBlank() || castLanguagesMatch(it.language, language)) }
+                ?: textTracks.firstOrNull { castLanguagesMatch(it.language, language) }
+                ?: textTracks.firstOrNull().takeIf { language.isNullOrBlank() }
+                ?: return
+        } else null
+        clearPendingTrackSelection()
+        val textIds = textTracks.mapTo(hashSetOf()) { it.id }
+        val active = status.activeTrackIds?.filterNot { it in textIds }.orEmpty().toMutableList()
+        // The receiver must not be muted if it reports the audio track but no active id.
+        val audio = tracks.filter { it.type == MediaTrack.TYPE_AUDIO }
+        if (audio.isNotEmpty() && audio.none { it.id in active }) active += audio.first().id
+        chosen?.let { active += it.id }
+        client.setActiveMediaTracks(active.toLongArray()).setResultCallback { result ->
+            if (!result.status.isSuccess) Log.w(TAG, "Cast subtitle change failed: ${result.status.statusCode}")
         }
     }
 
@@ -598,8 +640,9 @@ class CastManager @Inject constructor(
         /** The bridge gives up on its own after 25 s; this only guards against a lost state. */
         const val BRIDGE_READY_TIMEOUT_MS = 35_000L
 
-        /** Status updates to wait for embedded tracks before choosing among the side-loaded ones. */
-        const val TRACK_SELECTION_STATUS_UPDATES = 10
+        /** Allow the receiver time to discover embedded HLS subtitle renditions. */
+        const val TRACK_SELECTION_WAIT_MS = 8_000L
+        const val TRACK_SELECTION_POLL_MS = 500L
     }
 }
 
@@ -613,3 +656,4 @@ private fun MediaTrack.toReceiverTrack(): CastReceiverTrack = CastReceiverTrack(
     },
     language = language
 )
+

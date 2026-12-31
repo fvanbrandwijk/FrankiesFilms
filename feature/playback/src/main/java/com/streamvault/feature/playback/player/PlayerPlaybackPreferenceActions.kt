@@ -45,6 +45,9 @@ fun PlayerViewModel.selectSubtitleTrack(trackId: String?) {
         playerEngine.availableSubtitleTracks.value.firstOrNull { it.id == id }
     }
     playerEngine.selectSubtitleTrack(trackId)
+    if (castingFromThisPlayer) {
+        playerCastCoordinator.selectReceiverSubtitle(trackId != null, selectedTrack?.language, selectedTrack?.name)
+    }
 
     val current = activeVodTrackPreferences ?: VodTrackPreferences()
     val previousDownloadId = current.subtitle?.externalSubtitleDownloadId
@@ -520,3 +523,4 @@ internal fun PlayerViewModel.clearSeekPreview() {
     seekPreviewRequestVersion++
     _seekPreview.value = SeekPreviewState()
 }
+

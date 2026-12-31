@@ -482,6 +482,10 @@ internal suspend fun PlayerViewModel.buildCastRequest(): CastMediaRequest? {
 }
 
 internal suspend fun PlayerViewModel.buildCastRequestResult(): PlayerCastRequestResult {
+    // Downloads must cast their actual local file, not resolve the provider's original URL.
+    if (currentContentType != ContentType.LIVE && (currentStreamUrl.startsWith("content://", ignoreCase = true) || currentStreamUrl.startsWith("file://", ignoreCase = true))) {
+        return directCastRequest()
+    }
     return when (currentContentType) {
         ContentType.LIVE -> {
             val channel = currentChannel.value
@@ -675,3 +679,4 @@ private fun PlayerViewModel.toPlayerCastUnsupportedMessage(request: CastMediaReq
 
 private fun PlayerViewModel.toPlayerCastPlaybackMessage(event: CastPlaybackEvent): String =
     appContext.getString(event.toCastPlaybackMessageRes())
+

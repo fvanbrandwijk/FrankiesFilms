@@ -164,6 +164,7 @@ fun DashboardScreen(
     viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val localSeriesResume by viewModel.localSeriesContinueWatching.collectAsStateWithLifecycle()
     val isIncognito by viewModel.isIncognito.collectAsStateWithLifecycle()
     val recordingChannelIds by viewModel.recordingChannelIds.collectAsStateWithLifecycle()
     val scheduledChannelIds by viewModel.scheduledChannelIds.collectAsStateWithLifecycle()
@@ -431,9 +432,27 @@ fun DashboardScreen(
                     }
                     return@FocusSafeLazyColumn
                 }
+                if (localSeriesResume.isNotEmpty()) item(key = "frank_local_series_resume") {
+                    ContinueWatchingRow(
+                        title = stringResource(R.string.dashboard_continue_watching_series) + " · Downloads",
+                        items = localSeriesResume,
+                        onItemClick = onPlaybackHistoryClick
+                    )
+                }
                 if (page == 0) {
-                    val resume = uiState.continueWatching.filter { com.streamvault.domain.policy.isDutchCatalogCategory(it.title) }
-                    if (resume.isNotEmpty()) item { ContinueWatchingRow(items = resume, onItemClick = onContinueWatchingItemClick) }
+                    // Episode titles are often just episode numbers/names, not provider category labels.
+                    val resume = uiState.continueWatching.filter { it.contentType != com.streamvault.domain.model.ContentType.SERIES && it.contentType != com.streamvault.domain.model.ContentType.SERIES_EPISODE && com.streamvault.domain.policy.isDutchCatalogCategory(it.title) }
+                    if (resume.isNotEmpty()) item {
+                        ContinueWatchingRow(items = resume, onItemClick = onPlaybackHistoryClick, menu = continueWatchingMenu)
+                    }
+                    if (uiState.continueWatchingSeriesItems.isNotEmpty()) item(key = "frank_continue_series") {
+                        ContinueWatchingRow(
+                            title = stringResource(R.string.dashboard_continue_watching_series),
+                            items = uiState.continueWatchingSeriesItems,
+                            onItemClick = onPlaybackHistoryClick,
+                            menu = continueWatchingMenu
+                        )
+                    }
                     if (uiState.nlMovies.isNotEmpty()) item {
                         CategoryRow(title = "Nieuw in Nederland · Films", items = uiState.nlMovies, keySelector = { it.id },
                             onSeeAll = { onDestinationRequested(AppDestination.Movies) }) { film ->
@@ -1199,4 +1218,5 @@ private fun FavoriteChannelLogoCard(
         }
     }
 }
+
 

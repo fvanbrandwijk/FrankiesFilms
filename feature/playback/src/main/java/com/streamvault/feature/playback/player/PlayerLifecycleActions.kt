@@ -128,7 +128,8 @@ private suspend fun PlayerViewModel.saveImportedPosition(position: ImportedPosit
     if (playbackHistoryCoordinator.isIncognitoModeEnabled()) return
     appContext.getSharedPreferences(LOCAL_DOWNLOAD_PROGRESS_PREFS, android.content.Context.MODE_PRIVATE)
         .edit().putLong("position:" + position.uri, position.position)
-        .putLong("duration:" + position.uri, position.duration).apply()
+        .putLong("duration:" + position.uri, position.duration)
+        .putLong("updated:" + position.uri, System.currentTimeMillis()).apply()
 }
 
 /** Captures the old content before prepare mutates the shared playback context. */
@@ -540,3 +541,4 @@ internal fun PlayerViewModel.cleanupAfterCleared(mainPlayerEngine: PlayerEngine)
         }
     }
 }
+

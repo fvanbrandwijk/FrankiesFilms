@@ -48,6 +48,11 @@ import com.streamvault.domain.trakt.TraktWatchlist
 import com.streamvault.domain.trakt.TraktWatchlistState
 import com.streamvault.domain.trakt.TraktWatchlistType
 import android.content.Context
+import android.content.SharedPreferences
+import com.streamvault.domain.repository.DownloadManager
+import com.streamvault.domain.model.LOCAL_DOWNLOAD_PROGRESS_PREFS
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
@@ -95,7 +100,8 @@ class DashboardViewModel @Inject constructor(
     private val recordingManager: RecordingManager,
     private val traktAccount: TraktAccount,
     private val traktWatchlist: TraktWatchlist,
-    private val traktCustomLists: TraktCustomLists
+    private val traktCustomLists: TraktCustomLists,
+    private val downloadManager: DownloadManager
 ) : ViewModel() {
     private companion object {
         // Candidates loaded before the parental filter so protected favourites don't starve the shelf.
@@ -109,6 +115,26 @@ class DashboardViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+
+    // Imported SD-card files have URI-keyed progress instead of provider history.
+    // Expose it separately, without inserting synthetic entries in the provider database.
+    private val localProgress = appContext.getSharedPreferences(LOCAL_DOWNLOAD_PROGRESS_PREFS, Context.MODE_PRIVATE)
+    private val localProgressChanges = callbackFlow<Unit> {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
+        localProgress.registerOnSharedPreferenceChangeListener(listener)
+        trySend(Unit)
+        awaitClose { localProgress.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val localSeriesContinueWatching: StateFlow<List<PlaybackHistory>> =
+        combine(downloadManager.observeAllDownloads(), localProgressChanges) { downloads, _ ->
+            buildLocalSeriesResume(downloads) { uri ->
+                LocalSeriesProgress(
+                    position = localProgress.getLong("position:" + uri, 0L),
+                    duration = localProgress.getLong("duration:" + uri, 0L),
+                    updatedAt = localProgress.getLong("updated:" + uri, 0L)
+                )
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Incognito skips writing watch history, so "Mark watched" would do nothing; the menu hides it. */
     val isIncognito: StateFlow<Boolean> = preferencesRepository.isIncognitoMode
@@ -1296,3 +1322,4 @@ internal const val FAVORITE_CHANNEL_LIMIT = 12
 internal fun filterFavoriteChannelsForHome(channels: List<Channel>, level: Int): List<Channel> =
     AdultContentVisibilityPolicy.filterForAggregatedSurface(channels, level) { isAdult || isUserProtected }
         .take(FAVORITE_CHANNEL_LIMIT)
+

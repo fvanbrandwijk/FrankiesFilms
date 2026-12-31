@@ -1,5 +1,7 @@
 package com.streamvault.feature.catalog.presentation.dashboard
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -133,6 +135,7 @@ internal fun DashboardScreenPhone(
     val spacing = LocalAppSpacing.current
     val inner = phoneInnerGutter()
     val provider = uiState.provider
+    val localSeriesResume by viewModel.localSeriesContinueWatching.collectAsStateWithLifecycle()
 
     val presentedSeriesFor: (PlaybackHistory) -> Series? = { history -> uiState.continueWatchingSeries.presentedFor(history) }
     val actions = PhoneHomeActions(
@@ -210,7 +213,35 @@ internal fun DashboardScreenPhone(
             }
             return@FocusSafeLazyColumn
         }
+        if (localSeriesResume.isNotEmpty()) item(key = "frank_local_series_resume") {
+            PhoneContinueWatchingShelf(
+                title = stringResource(R.string.dashboard_continue_watching_series) + " · Downloads",
+                items = localSeriesResume,
+                onItemClick = onPlaybackHistoryClick,
+                menu = null
+            )
+        }
         if (page == 0) {
+            val movieResume = uiState.continueWatching.filter {
+                it.contentType != ContentType.SERIES && it.contentType != ContentType.SERIES_EPISODE &&
+                    com.streamvault.domain.policy.isDutchCatalogCategory(it.title)
+            }
+            if (movieResume.isNotEmpty()) item(key = "frank_movie_resume") {
+                PhoneContinueWatchingShelf(
+                    title = stringResource(R.string.dashboard_continue_watching_movies),
+                    items = movieResume,
+                    onItemClick = onPlaybackHistoryClick,
+                    menu = actions.continueWatchingMenu
+                )
+            }
+            if (uiState.continueWatchingSeriesItems.isNotEmpty()) item(key = "frank_series_resume") {
+                PhoneContinueWatchingShelf(
+                    title = stringResource(R.string.dashboard_continue_watching_series),
+                    items = uiState.continueWatchingSeriesItems,
+                    onItemClick = onPlaybackHistoryClick,
+                    menu = actions.continueWatchingMenu
+                )
+            }
             if (uiState.nlMovies.isNotEmpty()) item(key = "frank_nl_movies") {
                 PhoneMovieShelf("Nieuw in Nederland · Films", uiState.nlMovies, AppDestination.Movies, actions)
             }
@@ -756,7 +787,7 @@ private fun PhoneContinueWatchingShelf(
     title: String,
     items: List<PlaybackHistory>,
     onItemClick: (PlaybackHistory) -> Unit,
-    menu: ContinueWatchingMenuActions,
+    menu: ContinueWatchingMenuActions?,
 ) {
     if (items.isEmpty()) return
     var menuTarget by remember { mutableStateOf<PlaybackHistory?>(null) }
@@ -766,12 +797,12 @@ private fun PhoneContinueWatchingShelf(
         PhoneContinueWatchingCard(
             history = history,
             onClick = { onItemClick(history) },
-            onMenu = { menuTarget = history },
+            onMenu = menu?.let { { menuTarget = history } },
         )
     }
 
     val target = menuTarget
-    if (target != null) {
+    if (target != null && menu != null) {
         val isSeries = target.contentType == ContentType.SERIES || target.contentType == ContentType.SERIES_EPISODE
         val resumeLabel = stringResource(R.string.continue_watching_menu_resume)
         val detailsLabel = stringResource(R.string.continue_watching_menu_open_details)
@@ -804,7 +835,7 @@ private fun PhoneContinueWatchingShelf(
     }
 
     val removal = pendingRemoval
-    if (removal != null) {
+    if (removal != null && menu != null) {
         ContinueWatchingRemovalDialog(
             history = removal,
             onDismiss = { pendingRemoval = null },
@@ -820,7 +851,7 @@ private fun PhoneContinueWatchingShelf(
 private fun PhoneContinueWatchingCard(
     history: PlaybackHistory,
     onClick: () -> Unit,
-    onMenu: () -> Unit,
+    onMenu: (() -> Unit)?,
 ) {
     val spacing = LocalAppSpacing.current
     val progress = if (history.totalDurationMs > 0) {
@@ -912,7 +943,7 @@ private fun PhoneContinueWatchingCard(
                 }
             }
         }
-        PhoneBarIconAction(
+        if (onMenu != null) PhoneBarIconAction(
             icon = Icons.Filled.MoreVert,
             label = stringResource(com.streamvault.core.ui.R.string.navigation_more),
             onClick = onMenu,
@@ -954,3 +985,4 @@ private fun phoneTimeLeftLabel(minutesLeft: Int): String {
         else -> stringResource(R.string.continue_watching_time_left_hm, hours, minutes)
     }
 }
+
