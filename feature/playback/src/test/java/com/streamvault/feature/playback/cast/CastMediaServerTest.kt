@@ -1,6 +1,7 @@
 package com.streamvault.feature.playback.cast
 
 import com.google.common.truth.Truth.assertThat
+import com.streamvault.feature.playback.api.CastMediaRequest
 import com.streamvault.feature.playback.api.CastSubtitleTrack
 import com.streamvault.player.castbridge.CastBridgeResource
 import com.streamvault.player.castbridge.CastBridgeSession
@@ -115,11 +116,11 @@ class CastMediaServerTest {
             converter = { data, _, _ -> "WEBVTT\n\n" + String(data) }
         )
         val prepared = preparer.prepare(
-            listOf(
+            CastMediaRequest(url = "https://cdn.test/movie.mp4", title = "Test film", subtitleTracks = listOf(
                 CastSubtitleTrack("https://cdn.test/fr.srt", "", "fr"),
                 CastSubtitleTrack("file:///cache/en.srt", "", "en", selected = true),
                 CastSubtitleTrack("https://cdn.test/fr.srt", "", "fr")
-            )
+            ))
         )
 
         assertThat(loaded).containsExactly("file:///cache/en.srt", "https://cdn.test/fr.srt")
@@ -138,11 +139,11 @@ class CastMediaServerTest {
             converter = { _, _, url -> if (url.orEmpty().contains("image")) null else "WEBVTT" }
         )
         val prepared = preparer.prepare(
-            listOf(
+            CastMediaRequest(url = "https://cdn.test/movie.mp4", title = "Test film", subtitleTracks = listOf(
                 CastSubtitleTrack("https://cdn.test/missing.srt", ""),
                 CastSubtitleTrack("https://cdn.test/image.sup", ""),
                 CastSubtitleTrack("https://cdn.test/ok.srt", "", "de")
-            )
+            ))
         )
         assertThat(prepared.map { it.language }).containsExactly("de")
     }
@@ -155,12 +156,12 @@ class CastMediaServerTest {
             converter = { _, _, _ -> "WEBVTT" }
         )
         val prepared = preparer.prepare(
-            listOf(
+            CastMediaRequest(url = "https://cdn.test/movie.mp4", title = "Test film", subtitleTracks = listOf(
                 CastSubtitleTrack("https://cdn.test/a.vtt", "text/vtt"),
                 CastSubtitleTrack("https://cdn.test/b.srt", ""),
                 CastSubtitleTrack("https://cdn.test/c.vtt", "text/vtt", headers = mapOf("Referer" to "x")),
                 CastSubtitleTrack("file:///cache/d.vtt", "text/vtt")
-            )
+            ))
         )
         assertThat(prepared.map { it.url }).containsExactly("https://cdn.test/a.vtt")
     }
