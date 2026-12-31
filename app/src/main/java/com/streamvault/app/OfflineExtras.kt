@@ -14,11 +14,23 @@ class OfflineExtras @Inject constructor(
     private val downloads: DownloadManager,
     private val subtitles: ExternalSubtitleRepository,
     private val movies: MovieRepository,
+    private val captions: com.streamvault.feature.playback.cast.CastSubtitlePreparer,
     private val series: SeriesRepository
 ) {
     private val prefs = context.getSharedPreferences("frank_offline", 0)
 
     suspend fun start() = supervisorScope {
+        launch(Dispatchers.IO) {
+            val visited = mutableSetOf<String>()
+            downloads.observeAllDownloads().conflate().collect { rows ->
+                val completed = rows.filter { it.status == DownloadStatus.COMPLETED }
+                    .mapNotNull { it.outputUri }.toSet()
+                visited.retainAll(completed)
+                for (uri in completed) {
+                    if (visited.add(uri)) captions.indexDownload(uri)
+                }
+            }
+        }
         val since = prefs.getLong("since", System.currentTimeMillis())
         prefs.edit().putLong("since", since).apply()
         launch {

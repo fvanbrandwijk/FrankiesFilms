@@ -22,7 +22,7 @@ jobs:
         run: |
           chmod +x gradlew
           set +e
-          ./gradlew :app:assembleDebug :feature:system:testDebugUnitTest --tests 'com.streamvault.feature.system.presentation.downloads.DownloadsViewModelTest' --tests 'com.streamvault.feature.system.presentation.downloads.DownloadSectionsTest' :feature:playback:testDebugUnitTest --tests 'com.streamvault.feature.playback.player.overlay.PlayerBackButtonPlacementTest' --tests 'com.streamvault.feature.playback.cast.CastTracksTest' --tests 'com.streamvault.feature.playback.cast.CastMediaServerTest' --tests 'com.streamvault.feature.playback.cast.MatroskaCastSubtitlesTest' --tests 'com.streamvault.feature.playback.player.PlayerCastTrackStateTest' --tests 'com.streamvault.feature.playback.player.PlayerContentResolutionSupportTest' :feature:catalog:testDebugUnitTest --tests 'com.streamvault.feature.catalog.presentation.dashboard.LocalSeriesResumeTest' :player:testDebugUnitTest --tests 'com.streamvault.player.LocalCastSubtitleReaderTest' :domain:test --tests 'com.streamvault.domain.model.PlayerBackButtonVisibilityTest' --console=plain 2>&1 | tee preview-build.log
+          ./gradlew :app:compileDebugKotlin :feature:system:testDebugUnitTest --tests 'com.streamvault.feature.system.presentation.downloads.DownloadsViewModelTest' --tests 'com.streamvault.feature.system.presentation.downloads.DownloadSectionsTest' :feature:playback:testDebugUnitTest --tests 'com.streamvault.feature.playback.player.overlay.PlayerBackButtonPlacementTest' --tests 'com.streamvault.feature.playback.cast.CastTracksTest' --tests 'com.streamvault.feature.playback.cast.CastMediaServerTest' --tests 'com.streamvault.feature.playback.cast.MatroskaCastSubtitlesTest' --tests 'com.streamvault.feature.playback.player.PlayerCastTrackStateTest' --tests 'com.streamvault.feature.playback.player.PlayerContentResolutionSupportTest' :feature:catalog:testDebugUnitTest --tests 'com.streamvault.feature.catalog.presentation.dashboard.LocalSeriesResumeTest' :player:testDebugUnitTest --tests 'com.streamvault.player.castbridge.CastBridgeMuxPipelineTest' --tests 'com.streamvault.player.castbridge.CastBridgeSegmenterTest' --tests 'com.streamvault.player.LocalCastSubtitleReaderTest' :domain:test --tests 'com.streamvault.domain.model.PlayerBackButtonVisibilityTest' --console=plain 2>&1 | tee preview-build.log
           result=${PIPESTATUS[0]}
           set -e
           if [ "$result" -ne 0 ]; then
@@ -39,6 +39,8 @@ jobs:
             fi
             exit "$result"
           fi
+      - name: Assemble verified preview
+        run: ./gradlew :app:assembleDebug --console=plain
       - name: Retain compile diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

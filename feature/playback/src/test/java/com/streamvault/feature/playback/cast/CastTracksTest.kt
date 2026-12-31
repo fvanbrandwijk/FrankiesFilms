@@ -190,6 +190,7 @@ class CastTracksTest {
     @Test
     fun `unknown audio after a zap follows the previous cast`() {
         assertThat(convert(null, video = null, previous = true)).isTrue()
+        assertThat(convert(null, isLive = false, durationMs = 60000L, previous = true)).isFalse()
         assertThat(convert("Unknown", video = "Unknown", previous = true)).isTrue()
         assertThat(convert(null, video = null, previous = false)).isFalse()
     }

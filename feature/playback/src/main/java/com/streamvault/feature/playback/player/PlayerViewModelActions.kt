@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 fun PlayerViewModel.castCurrentMedia(onRouteSelectionRequired: () -> Unit) {
+    android.util.Log.i("CastTiming", "tap")
     // Only the latest zap's load may run: older ones are cancelled so they cannot finish later.
     val requested = castContentIdentity()
     // Read now, while the phone still plays this item: after a zap its stats belong to the old one.

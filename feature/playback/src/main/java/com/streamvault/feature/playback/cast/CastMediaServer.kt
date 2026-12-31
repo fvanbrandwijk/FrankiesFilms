@@ -40,7 +40,7 @@ class CastMediaServer internal constructor(
     constructor(@ApplicationContext context: Context) : this({ LanAddressResolver.resolve(context) })
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val documents = ConcurrentHashMap<String, ByteArray>()
+    private val documents = ConcurrentHashMap<String, () -> ByteArray?>()
     private val bridges = ConcurrentHashMap<String, CastBridgeSession>()
     @Volatile private var localVideo: Pair<String, CastLocalVideo>? = null
     private val slots = Semaphore(MAX_CONCURRENT_CLIENTS)
@@ -54,7 +54,14 @@ class CastMediaServer internal constructor(
      * order, or null when there is no local network address to serve from.
      */
     @Synchronized
-    fun publish(webVttDocuments: List<String>): List<String>? {
+    fun publish(webVttDocuments: List<String>): List<String>? =
+        publishSources(webVttDocuments.map { text ->
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            return@map { bytes }
+        })
+
+    @Synchronized
+    internal fun publishSources(webVttDocuments: List<() -> ByteArray?>): List<String>? {
         documents.clear()
         if (webVttDocuments.isEmpty()) {
             stopIfIdle()
@@ -64,7 +71,7 @@ class CastMediaServer internal constructor(
         val port = ensureListening(address) ?: return null
         return webVttDocuments.map { document ->
             val token = newToken()
-            documents[token] = document.toByteArray(Charsets.UTF_8)
+            documents[token] = document
             "http://${hostForUrl(address)}:$port$SUBTITLE_PREFIX$token$SUBTITLE_SUFFIX"
         }
     }
@@ -260,7 +267,7 @@ class CastMediaServer internal constructor(
         val path = pathAndQuery.substringBefore('?')
         if (path.startsWith(SUBTITLE_PREFIX) && path.endsWith(SUBTITLE_SUFFIX)) {
             val token = path.removePrefix(SUBTITLE_PREFIX).removeSuffix(SUBTITLE_SUFFIX)
-            val body = documents[token] ?: return CastMediaResponse(404)
+            val body = documents[token]?.invoke() ?: return CastMediaResponse(404)
             return CastMediaResponse(200, SUBTITLE_CONTENT_TYPE, body, includeBody)
         }
         if (path.startsWith(BRIDGE_PREFIX)) {

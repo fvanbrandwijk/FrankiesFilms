@@ -26,6 +26,8 @@ class PlayerCastCoordinator @Inject constructor(
     val connectionState: StateFlow<CastConnectionState> = castManager.connectionState
     val playbackEvents: Flow<CastPlaybackEvent> = playbackCoordinator.playbackEvents
 
+    internal fun openMovie(url: String) = castManager.openMovie(url)
+
     internal suspend fun startCasting(request: CastMediaRequest, bridge: CastAudioBridgeSource? = null): CastStartResult =
         playbackCoordinator.startCasting(request, bridge)
 

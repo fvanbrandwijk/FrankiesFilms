@@ -101,6 +101,9 @@ internal fun chooseCastActiveTrackIds(
         ?: listOfNotNull(audioTracks.firstOrNull()?.id)
     val text = when {
         !preferences.subtitlesEnabled -> null
+        preferences.preferDutchSubtitles && textTracks.any { castLanguagesMatch(it.language, "nl") } ->
+            textTracks.firstOrNull { it.id == selectedSideloadedTrackId && castLanguagesMatch(it.language, "nl") }?.id
+                ?: textTracks.first { castLanguagesMatch(it.language, "nl") }.id
         selectedSideloadedTrackId != null && selectedSideloadedTrackId in byId -> selectedSideloadedTrackId
         else -> textTracks.firstOrNull { preferences.preferDutchSubtitles && castLanguagesMatch(it.language, "nl") }?.id
             ?: textTracks.firstOrNull { castLanguagesMatch(it.language, preferences.subtitleLanguage) }?.id
@@ -194,7 +197,7 @@ internal fun shouldConvertCastAudio(
     val video = videoMimeType?.trim()?.lowercase()?.takeIf { it.startsWith("video/") }
     if (video != null && video != "video/avc" && video != "video/hevc") return false
     val audio = audioMimeType?.trim()?.lowercase()?.takeIf { it.startsWith("audio/") }
-        ?: return previousCastConverted
+        ?: return isLive && previousCastConverted
     if (castUnsupportedAudioFormatName(audio) == null) return false
     return !(preference == CastAudioConversionPreference.KEEP_DOLBY && isDolbyAudioMimeType(audio))
 }

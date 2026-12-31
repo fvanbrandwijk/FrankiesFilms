@@ -16,7 +16,7 @@ class CastBridgeMuxPipelineTest {
     private val pipeline = CastBridgeMuxPipeline(store, SegmentationPolicy.Live(2_000_000L), onFailure = { failures += it })
 
     /** 25 fps video with a keyframe each second, and 48 kHz AAC frames, from [fromUs] to [untilUs]. */
-    private fun feed(fromUs: Long, untilUs: Long) {
+    private fun feed(fromUs: Long, untilUs: Long, pipeline: CastBridgeMuxPipeline = this.pipeline) {
         var videoUs = fromUs
         var audioUs = fromUs
         var frame = 0
@@ -30,6 +30,28 @@ class CastBridgeMuxPipelineTest {
                 frame++
             }
         }
+    }
+
+    @Test
+    fun resumeAndSeekRetainAbsoluteMovieTimeForWebVtt() {
+        val vod = CastBridgeSegmentStore(CastBridgeSegmentStore.Mode.Vod(
+            totalDurationUs = 120_000_000L, segmentDurationUs = 2_000_000L, waitMs = 0L
+        ))
+        val mux = CastBridgeMuxPipeline(vod, SegmentationPolicy.Vod(2_000_000L, 30), onFailure = { failures += it })
+        mux.onVideoFormat(testVideoFormat())
+        mux.onAudioFormat(testAudioFormat())
+        for (index in listOf(30, 45, 10)) {
+            if (index != 30) mux.restartTimeline(false, SegmentationPolicy.Vod(2_000_000L, index))
+            val start = index * 2_000_000L
+            feed(start, start + 5_000_000L, mux)
+            val tracks = parseFmp4InitTracks(vod.read(BRIDGE_VOD_INIT_NAME)!!.body)
+            val fragment = parseFragment(vod.read("vod-$index.m4s")!!.body)
+            for (track in tracks) {
+                val run = fragment.trafs.first { it.trackId == track.trackId }
+                assertThat(run.baseDecodeTime).isEqualTo(index * 2L * track.timescale)
+            }
+        }
+        assertThat(failures).isEmpty()
     }
 
     @Test

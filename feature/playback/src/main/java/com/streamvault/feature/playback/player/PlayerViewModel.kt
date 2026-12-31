@@ -421,6 +421,7 @@ class PlayerViewModel @Inject constructor(
         get() = playerPlaybackContextCoordinator.currentResolvedStreamInfo
         set(value) {
             playerPlaybackContextCoordinator.currentResolvedStreamInfo = value
+            value?.let { playerCastCoordinator.openMovie(it.url) }
         }
     internal fun clearResolvedStream() {
         playerPlaybackContextCoordinator.clearResolvedStream()

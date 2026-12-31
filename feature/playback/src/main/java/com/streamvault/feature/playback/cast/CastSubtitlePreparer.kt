@@ -20,9 +20,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.util.concurrent.CompletableFuture
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,6 +38,7 @@ class CastSubtitlePreparer internal constructor(
     private val loader: CastSubtitleLoader,
     private val server: CastMediaServer,
     private val converter: (ByteArray, String?, String?) -> String?,
+    private val cache: DownloadCaptionCache? = null,
     private val embeddedReader: suspend (String) -> List<MatroskaCastSubtitles.Document> = { emptyList() }
 ) {
     @Inject
@@ -48,8 +50,47 @@ class CastSubtitlePreparer internal constructor(
         loader = DefaultCastSubtitleLoader(context, okHttpClient),
         server = server,
         converter = SubtitleWebVttConverter::toWebVtt,
-        embeddedReader = { url -> readLocalEmbeddedSubtitles(context, url) }
+        cache = DownloadCaptionCache(context)
     )
+
+    private val workers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private class Snapshot(val url: String) {
+        @Volatile var documents = emptyList<MatroskaCastSubtitles.Document>()
+    }
+    @Volatile private var current: Snapshot? = null
+
+    suspend fun indexDownload(url: String) {
+        if (isLocalSubtitleMedia(url)) optionalSubtitle { cache?.warm(url) }
+    }
+
+    @Synchronized
+    internal fun openMovie(url: String) {
+        if (!isLocalSubtitleMedia(url)) {
+            current = null
+            return
+        }
+        if (current?.url == url) return
+        val snapshot = Snapshot(url)
+        current = snapshot
+        workers.launch {
+            val ready = optionalSubtitle { cache?.read(url) }.orEmpty()
+            if (ready.isNotEmpty()) {
+                snapshot.documents = ready
+                return@launch
+            }
+            indexDownload(url)
+            snapshot.documents = optionalSubtitle { cache?.read(url) ?: embeddedReader(url) }.orEmpty()
+        }
+    }
+
+    // Only the receiver's subtitle HTTP request can wait for the provider.
+    private fun externalSource(track: CastSubtitleTrack): () -> ByteArray? {
+        val content = CompletableFuture<ByteArray?>()
+        workers.launch {
+            content.complete(optionalSubtitle { convert(track)?.toByteArray() })
+        }
+        return { runCatching { content.get(3, TimeUnit.SECONDS) }.getOrNull() }
+    }
 
     /**
      * Returns the tracks to send, pointing at the phone's copies. When the phone cannot serve
@@ -59,21 +100,19 @@ class CastSubtitlePreparer internal constructor(
         val tracks = request.subtitleTracks
         // The subtitle the phone shows goes first, so it survives the de-duplication and the cap.
         val candidates = tracks.sortedByDescending { it.selected }
+            .sortedByDescending { request.trackPreferences.preferDutchSubtitles && castLanguagesMatch(castSubtitleLanguage(it), "nl") }
             .distinctBy { it.url.trim() }
             .take(MAX_SUBTITLE_TRACKS)
-        val external = coroutineScope {
-            candidates.map { track ->
-                async { optionalSubtitle { convert(track) }?.let { document -> track to document } }
-            }.awaitAll().filterNotNull()
-        }
+        val external = candidates.map { it to externalSource(it) }
         val embedded = if (!request.isLive && isLocalSubtitleMedia(request.url)) {
-            optionalSubtitle { embeddedReader(request.url) }.orEmpty().map { document ->
+            current?.takeIf { it.url == request.url }?.documents.orEmpty().map { document ->
+                val bytes = document.webVtt.toByteArray()
                 CastSubtitleTrack(
                     url = "embedded:${document.track.number}",
                     mimeType = CAST_MIME_VTT,
                     language = document.track.language,
                     label = document.track.label ?: document.track.language
-                ) to document.webVtt
+                ) to { bytes }
             }
         } else emptyList()
         // Keep a selected sidecar first, then local embedded tracks; use the receiver's text track menu.
@@ -82,7 +121,7 @@ class CastSubtitlePreparer internal constructor(
                 castLanguagesMatch(castSubtitleLanguage(it.first), "nl")
             } else entries
         }.take(MAX_SUBTITLE_TRACKS)
-        val urls = optionalSubtitle { server.publish(converted.map { it.second }) }
+        val urls = optionalSubtitle { server.publishSources(converted.map { it.second }) }
         if (urls == null) {
             Log.w(TAG, "No local network address for cast subtitles; sending direct links only")
             return@withContext directlyFetchable(candidates)
@@ -211,7 +250,7 @@ private fun isLocalSubtitleMedia(url: String): Boolean =
     url.startsWith("content://", ignoreCase = true) || url.startsWith("file://", ignoreCase = true)
 
 /** Read only the current local video, with its existing Android storage permission. */
-private suspend fun readLocalEmbeddedSubtitles(context: Context, url: String): List<MatroskaCastSubtitles.Document> {
+internal suspend fun readLocalEmbeddedSubtitles(context: Context, url: String): List<MatroskaCastSubtitles.Document> {
     if (!isLocalSubtitleMedia(url)) return emptyList()
     val job = coroutineContext
     val deadline = SystemClock.elapsedRealtime() + 90_000L

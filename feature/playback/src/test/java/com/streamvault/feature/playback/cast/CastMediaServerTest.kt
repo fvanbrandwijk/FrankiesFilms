@@ -21,6 +21,31 @@ class CastMediaServerTest {
 
     private val server = CastMediaServer { "127.0.0.1" }
 
+    @Test
+    fun slowSourcesNeverGateVideoOrLeakIntoAnotherCast() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val preparer = CastSubtitlePreparer(
+            loader = { gate.await(); byteArrayOf(1) },
+            server = server,
+            converter = { _, _, _ -> "WEBVTT" },
+            embeddedReader = { gate.await(); emptyList() }
+        )
+        val local = CastMediaRequest(url = "content://downloads/test", title = "Test")
+        try {
+            preparer.openMovie(local.url)
+            assertThat(preparer.prepare(local)).isEmpty()
+            val online = local.copy(url = "https://example.test/movie", subtitleTracks = listOf(
+                CastSubtitleTrack("https://example.test/nl.srt", "", "nl")
+            ))
+            val path = URL(preparer.prepare(online).single().url).path
+            preparer.stop()
+            assertThat(preparer.prepare(online.copy(subtitleTracks = emptyList()))).isEmpty()
+            assertThat(server.respondTo("GET", path).status).isEqualTo(404)
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
     @After
     fun tearDown() = server.stop()
 
@@ -123,6 +148,7 @@ class CastMediaServerTest {
             ))
         )
 
+        prepared.forEach { URL(it.url).readBytes() }
         assertThat(loaded).containsExactly("file:///cache/en.srt", "https://cdn.test/fr.srt")
         assertThat(prepared.map { it.language }).containsExactly("en", "fr").inOrder()
         assertThat(prepared.first().selected).isTrue()
@@ -132,7 +158,7 @@ class CastMediaServerTest {
     }
 
     @Test
-    fun `preparer drops files it cannot read or convert`() = runTest {
+    fun `unreadable captions return 404 independently of video`() = runTest {
         val preparer = CastSubtitlePreparer(
             loader = { track -> if (track.url.contains("missing")) null else ByteArray(1) },
             server = server,
@@ -145,7 +171,9 @@ class CastMediaServerTest {
                 CastSubtitleTrack("https://cdn.test/ok.srt", "", "de")
             ))
         )
-        assertThat(prepared.map { it.language }).containsExactly("de")
+        assertThat(prepared.map {
+            (URL(it.url).openConnection() as HttpURLConnection).responseCode
+        }).containsExactly(404, 404, 200).inOrder()
     }
 
     @Test
@@ -232,6 +260,7 @@ class CastMediaServerTest {
             converter = { _, _, _ -> "WEBVTT" },
             embeddedReader = { throw IllegalStateException("Unreadable subtitle container") }
         )
+        preparer.openMovie("content://downloads/movie")
         val prepared = preparer.prepare(
             CastMediaRequest(
                 url = "content://downloads/movie",
