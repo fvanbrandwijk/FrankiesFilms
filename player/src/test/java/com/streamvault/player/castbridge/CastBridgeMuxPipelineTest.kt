@@ -42,6 +42,8 @@ class CastBridgeMuxPipelineTest {
         mux.onAudioFormat(testAudioFormat())
         for (index in listOf(30, 45, 10)) {
             if (index != 30) mux.restartTimeline(false, SegmentationPolicy.Vod(2_000_000L, index))
+            // A seek starts with the receiver requesting the target segment.
+            vod.read("vod-$index.m4s")
             val start = index * 2_000_000L
             feed(start, start + 5_000_000L, mux)
             val tracks = parseFmp4InitTracks(vod.read(BRIDGE_VOD_INIT_NAME)!!.body)

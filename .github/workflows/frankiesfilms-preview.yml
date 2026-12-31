@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   preview:
     if: github.ref == 'refs/heads/frankiesfilms-1.3.0-preview'
@@ -86,6 +87,24 @@ jobs:
           aapt=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
           "$aapt" dump badging "$out" | grep -F "package: name='com.streamvault.app.frankiesfilms.preview.debug'"
           echo 'configured=true' >> "$GITHUB_OUTPUT"
+      - name: Compare preview signing certificates while 1.3.0.6 is retained
+        if: steps.sign.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh run download 52916830783 -n FrankiesFilms-persistent-preview -D "$RUNNER_TEMP/preview6"; then
+            signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+            cert() {
+              "$signer" verify --print-certs "$1" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}'
+            }
+            old=$(cert "$RUNNER_TEMP/preview6/FrankiesFilm-preview-signed.apk")
+            new=$(cert "$RUNNER_TEMP/frankies-signed/FrankiesFilm-preview-signed.apk")
+            test -n "$old" && test "$old" = "$new" || exit 1
+            echo "Preview certificate matches 1.3.0.6 ($new)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Previous preview unavailable for certificate comparison"
+          fi
       - uses: actions/upload-artifact@v4
         if: steps.sign.outputs.configured == 'true'
         with:

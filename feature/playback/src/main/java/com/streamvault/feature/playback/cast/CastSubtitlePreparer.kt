@@ -69,7 +69,6 @@ class CastSubtitlePreparer internal constructor(
             current = null
             return
         }
-        if (current?.url == url) return
         val snapshot = Snapshot(url)
         current = snapshot
         workers.launch {
@@ -78,6 +77,7 @@ class CastSubtitlePreparer internal constructor(
                 snapshot.documents = ready
                 return@launch
             }
+            if (current !== snapshot) return@launch
             indexDownload(url)
             snapshot.documents = optionalSubtitle { cache?.read(url) ?: embeddedReader(url) }.orEmpty()
         }

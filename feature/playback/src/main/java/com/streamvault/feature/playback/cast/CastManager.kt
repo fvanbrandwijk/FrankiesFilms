@@ -71,6 +71,7 @@ class CastManager @Inject constructor(
     private var loadJob: Deferred<Boolean>? = null
     private var loadSerial = 0L
     private var startedAt = 0L
+    private var localCastUrl: String? = null
     private var awaitingPlayback: String? = null
 
     internal fun openMovie(url: String) = subtitlePreparer.openMovie(url)
@@ -197,6 +198,9 @@ class CastManager @Inject constructor(
             return
         }
         val tracks = mediaInfo.mediaTracks.orEmpty().map { it.toReceiverTrack() }
+        val dutchReady = tracks.any {
+            it.type == CastReceiverTrackType.TEXT && castLanguagesMatch(it.language, "nl")
+        }
         val textReady = tracks.any {
             it.type == CastReceiverTrackType.TEXT &&
                 (it.id == pending.selectedSideloadedTrackId ||
@@ -217,9 +221,12 @@ class CastManager @Inject constructor(
             selectedSideloadedTrackId = pending.selectedSideloadedTrackId
         )
         if (activeIds == null) {
-            if (textReady || !pending.preferences.subtitlesEnabled || expired) clearPendingTrackSelection()
+            // A receiver can advertise the sidecar before the embedded Dutch HLS rendition.
+            if (expired || !pending.preferences.subtitlesEnabled ||
+                (textReady && (!pending.preferences.preferDutchSubtitles || dutchReady))) clearPendingTrackSelection()
             return
         }
+        timing("select_tracks dutchAvailable=$dutchReady")
         pending.inFlight = true
         pending.nextAttemptMs = SystemClock.elapsedRealtime() + 1_000L
         pending.client.setActiveMediaTracks(activeIds.toLongArray()).setResultCallback { result ->
@@ -370,6 +377,7 @@ class CastManager @Inject constructor(
         } else {
             castUrlRewriter.rewrite(request)?.let { resolveCastRequest(request, it) }
         }
+        localCastUrl = receiverRequest?.url?.takeIf { localSource }
         if (receiverRequest == null && bridge == null) {
             Log.w(TAG, "Cast request has no receiver-safe URL (rewrite or HLS required)")
             mediaServer.clearLocalVideo()
@@ -679,7 +687,7 @@ class CastManager @Inject constructor(
                 _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadSucceeded(
                     request.title, conversion,
                     subtitleUnavailable = subtitleFallbackUsed ||
-                        (isCastLocalVideoUrl(request.url) && selectedSideloadedTrackId == null)
+                        (request.url == localCastUrl && selectedSideloadedTrackId == null)
                 ))
             } else {
                 Log.w(TAG, "Cast media load failed: ${result.status.statusCode}")

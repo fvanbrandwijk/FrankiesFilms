@@ -74,7 +74,9 @@ internal class CastBridgeMuxPipeline(
     fun onAudioFrame(ptsUs: Long, data: ByteArray) {
         if (failed) return
         val sample = BridgeSample(ptsUs, ptsUs, true, data)
-        if (initTracks == null) {
+        // The video reorder queue delays the first keyframe after a VOD seek.
+        // Keep AAC until the segmenter knows which media timestamps belong to it.
+        if (initTracks == null || (policy is SegmentationPolicy.Vod && !segmenter.hasStarted)) {
             heldAudio += sample
             trimHeld(heldAudio)
             return
@@ -120,6 +122,10 @@ internal class CastBridgeMuxPipeline(
             return
         }
         segmenter.onVideo(sample)
+        if (segmenter.hasStarted && heldAudio.isNotEmpty()) {
+            heldAudio.forEach(segmenter::onAudio)
+            heldAudio.clear()
+        }
     }
 
     private fun maybeBuildInit() {
@@ -156,7 +162,7 @@ internal class CastBridgeMuxPipeline(
         // Replay in time order so the segmenter sees both tracks advance together.
         var a = 0
         for (sample in video0) {
-            while (a < audio0.size && audio0[a].dtsUs <= sample.dtsUs) segmenter.onAudio(audio0[a++])
+            while (a < audio0.size && audio0[a].dtsUs < sample.dtsUs) segmenter.onAudio(audio0[a++])
             segmenter.onVideo(sample)
         }
         while (a < audio0.size) segmenter.onAudio(audio0[a++])
