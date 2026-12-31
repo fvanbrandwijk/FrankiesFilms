@@ -49,7 +49,9 @@ data class CastTrackPreferences(
     /** True when the phone shows subtitles. */
     val subtitlesEnabled: Boolean = false,
     /** Language of the subtitle the phone shows, or null when unknown. */
-    val subtitleLanguage: String? = null
+    val subtitleLanguage: String? = null,
+    /** For downloaded films: always prefer Dutch, falling back to the current or English text track. */
+    val preferDutchSubtitles: Boolean = false
 )
 
 enum class CastHlsSegmentFormat { TS, FMP4 }
@@ -81,3 +83,4 @@ interface PlaybackSurfaceRefreshPort {
 
     suspend fun refreshRecommendations()
 }
+

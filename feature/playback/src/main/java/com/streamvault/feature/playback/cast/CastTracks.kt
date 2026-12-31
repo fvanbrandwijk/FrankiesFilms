@@ -56,11 +56,21 @@ internal fun castableSubtitleTracks(
         castSubtitleMimeType(track.url, track.mimeType)?.let { mimeType -> track.copy(mimeType = mimeType) }
     }.distinctBy { it.url.trim() }
     if (!preferences.subtitlesEnabled) return castable.map { it.copy(selected = false) }
-    val selectedIndex = castable.indexOfFirst { it.selected }.takeIf { it >= 0 }
-        ?: castable.indexOfFirst { castLanguagesMatch(it.language, preferences.subtitleLanguage) }.takeIf { it >= 0 }
-        ?: castable.indices.firstOrNull().takeIf { normalizedLanguage(preferences.subtitleLanguage) == null }
+    val dutchIndex = if (preferences.preferDutchSubtitles)
+        castable.indexOfFirst { it.selected && castLanguagesMatch(castSubtitleLanguage(it), "nl") }
+            .takeIf { it >= 0 }
+            ?: castable.indexOfFirst { castLanguagesMatch(castSubtitleLanguage(it), "nl") }.takeIf { it >= 0 }
+    else null
+    val selectedIndex = dutchIndex ?: castable.indexOfFirst { it.selected }.takeIf { it >= 0 }
+        ?: castable.indexOfFirst { castLanguagesMatch(if (preferences.preferDutchSubtitles) castSubtitleLanguage(it) else it.language, preferences.subtitleLanguage) }.takeIf { it >= 0 }
+        ?: castable.indexOfFirst { preferences.preferDutchSubtitles && castLanguagesMatch(castSubtitleLanguage(it), "en") }.takeIf { it >= 0 }
+        ?: castable.indexOfFirst { preferences.preferDutchSubtitles && normalizedLanguage(castSubtitleLanguage(it)) == null }.takeIf { it >= 0 }
+        ?: castable.indices.firstOrNull().takeIf { !preferences.preferDutchSubtitles && normalizedLanguage(preferences.subtitleLanguage) == null }
         ?: -1
-    return castable.mapIndexed { index, track -> track.copy(selected = index == selectedIndex) }
+    return castable.mapIndexed { index, track ->
+        track.copy(selected = index == selectedIndex,
+            language = if (preferences.preferDutchSubtitles) castSubtitleLanguage(track) else track.language)
+    }
 }
 
 /**
@@ -92,12 +102,26 @@ internal fun chooseCastActiveTrackIds(
     val text = when {
         !preferences.subtitlesEnabled -> null
         selectedSideloadedTrackId != null && selectedSideloadedTrackId in byId -> selectedSideloadedTrackId
-        else -> textTracks.firstOrNull { castLanguagesMatch(it.language, preferences.subtitleLanguage) }?.id
-            ?: textTracks.firstOrNull()?.takeIf { normalizedLanguage(preferences.subtitleLanguage) == null }?.id
+        else -> textTracks.firstOrNull { preferences.preferDutchSubtitles && castLanguagesMatch(it.language, "nl") }?.id
+            ?: textTracks.firstOrNull { castLanguagesMatch(it.language, preferences.subtitleLanguage) }?.id
+            ?: textTracks.firstOrNull { preferences.preferDutchSubtitles && castLanguagesMatch(it.language, "en") }?.id
+            ?: textTracks.firstOrNull { preferences.preferDutchSubtitles && normalizedLanguage(it.language) == null }?.id
+            ?: textTracks.firstOrNull()?.takeIf { !preferences.preferDutchSubtitles && normalizedLanguage(preferences.subtitleLanguage) == null }?.id
     }
 
     val chosen = keptOthers + audio + listOfNotNull(text)
     return chosen.takeIf { it.toSet() != active.toSet() }
+}
+
+/** Use the caption name as a fallback and send standard BCP-47 codes to the receiver. */
+internal fun castSubtitleLanguage(track: CastSubtitleTrack): String? {
+    val language = normalizedLanguage(track.language)
+    val label = track.label.orEmpty().lowercase(Locale.ROOT)
+    return when {
+        language == "nld" || label.contains("nederlands") || label.contains("dutch") || label.contains("vlaams") -> "nl"
+        language == "eng" || label.contains("english") || label.contains("engels") -> "en"
+        else -> track.language
+    }
 }
 
 /** True when both tags name the same language, whatever code form they use (en, eng, en-US, ger/deu). */
@@ -174,4 +198,5 @@ internal fun shouldConvertCastAudio(
     if (castUnsupportedAudioFormatName(audio) == null) return false
     return !(preference == CastAudioConversionPreference.KEEP_DOLBY && isDolbyAudioMimeType(audio))
 }
+
 

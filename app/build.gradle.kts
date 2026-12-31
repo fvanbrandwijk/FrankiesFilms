@@ -88,8 +88,8 @@ android {
         applicationId = "com.streamvault.app.frankiesfilms.preview"
         minSdk = 25
         targetSdk = 36
-        versionCode = 38
-        versionName = "1.3.0.5"
+        versionCode = 39
+        versionName = "1.3.0.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TRAKT_CLIENT_ID", buildStringLiteral(traktClientId))
         buildConfigField("String", "TRAKT_REDIRECT_URI", buildStringLiteral(traktRedirectUri))
@@ -616,4 +616,5 @@ tasks.configureEach {
         outputs.upToDateWhen(ReleaseR8DexOutputSpec(releaseDexOutputDirectory, requireDexOutput = true))
     }
 }
+
 

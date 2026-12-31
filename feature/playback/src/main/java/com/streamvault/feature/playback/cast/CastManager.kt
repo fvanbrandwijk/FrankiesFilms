@@ -130,7 +130,10 @@ class CastManager @Inject constructor(
         val preferences: CastTrackPreferences,
         val selectedSideloadedTrackId: Long?,
         val deadlineMs: Long
-    )
+    ) {
+        var inFlight = false
+        var nextAttemptMs = 0L
+    }
 
     private var pendingTrackSelection: PendingTrackSelection? = null
     private val trackSelectionCallback = object : RemoteMediaClient.Callback() {
@@ -149,7 +152,7 @@ class CastManager @Inject constructor(
             contentId = request.url,
             preferences = request.trackPreferences,
             selectedSideloadedTrackId = selectedSideloadedTrackId,
-            deadlineMs = SystemClock.elapsedRealtime() + TRACK_SELECTION_WAIT_MS
+            deadlineMs = SystemClock.elapsedRealtime() + if (request.trackPreferences.preferDutchSubtitles) 15_000L else TRACK_SELECTION_WAIT_MS
         )
         client.registerCallback(trackSelectionCallback)
         mainHandler.removeCallbacks(trackSelectionPoll)
@@ -184,19 +187,30 @@ class CastManager @Inject constructor(
         val textReady = tracks.any {
             it.type == CastReceiverTrackType.TEXT &&
                 (it.id == pending.selectedSideloadedTrackId ||
+                    pending.preferences.preferDutchSubtitles ||
                     pending.preferences.subtitleLanguage.isNullOrBlank() ||
                     castLanguagesMatch(it.language, pending.preferences.subtitleLanguage))
         }
         // Audio/video metadata often precedes the HLS subtitle renditions.
         if (!expired && (tracks.isEmpty() || (pending.preferences.subtitlesEnabled && !textReady))) return
-        clearPendingTrackSelection()
+        // Keep the callback alive until the local receiver confirms the chosen track is active.
+        if (pending.preferences.preferDutchSubtitles &&
+            (pending.inFlight || SystemClock.elapsedRealtime() < pending.nextAttemptMs) && !expired) return
+        if (!pending.preferences.preferDutchSubtitles || expired) clearPendingTrackSelection()
         val activeIds = chooseCastActiveTrackIds(
             tracks = tracks,
             activeTrackIds = status.activeTrackIds?.toList().orEmpty(),
             preferences = pending.preferences,
             selectedSideloadedTrackId = pending.selectedSideloadedTrackId
-        ) ?: return
+        )
+        if (activeIds == null) {
+            if (textReady || !pending.preferences.subtitlesEnabled || expired) clearPendingTrackSelection()
+            return
+        }
+        pending.inFlight = true
+        pending.nextAttemptMs = SystemClock.elapsedRealtime() + 1_000L
         pending.client.setActiveMediaTracks(activeIds.toLongArray()).setResultCallback { result ->
+            pending.inFlight = false
             if (!result.status.isSuccess) {
                 Log.w(TAG, "Cast track selection failed: ${result.status.statusCode}")
             }
@@ -554,7 +568,9 @@ class CastManager @Inject constructor(
         session: CastSession,
         request: CastMediaRequest,
         conversion: CastAudioConversion = CastAudioConversion.NONE,
-        allowSubtitleFallback: Boolean = false
+        allowSubtitleFallback: Boolean = false,
+        activateAtLoad: Boolean = true,
+        subtitleFallbackUsed: Boolean = false
     ): Boolean {
         val serial = ++loadSerial
         val remoteMediaClient = session.remoteMediaClient ?: run {
@@ -630,24 +646,34 @@ class CastManager @Inject constructor(
                 .setAutoplay(true)
                 .setCurrentTime(request.startPositionMs)
                 .apply {
-                    selectedSideloadedTrackId?.let { setActiveTrackIds(longArrayOf(it)) }
+                    if (activateAtLoad) selectedSideloadedTrackId?.let { setActiveTrackIds(longArrayOf(it)) }
                 }
                 .build()
         ).setResultCallback { result ->
             if (serial != loadSerial) return@setResultCallback
             if (result.status.isSuccess) {
                 startTrackSelection(remoteMediaClient, request, selectedSideloadedTrackId)
-                _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadSucceeded(request.title, conversion))
+                _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadSucceeded(
+                    request.title, conversion,
+                    subtitleUnavailable = subtitleFallbackUsed ||
+                        (request.trackPreferences.preferDutchSubtitles && selectedSideloadedTrackId == null)
+                ))
             } else {
                 Log.w(TAG, "Cast media load failed: ${result.status.statusCode}")
                 if (allowSubtitleFallback && mediaTracks.isNotEmpty()) {
+                    // Some receivers reject activeTrackIds at LOAD but accept them after LOAD.
+                    if (activateAtLoad && selectedSideloadedTrackId != null) {
+                        loadMedia(session, request, conversion, allowSubtitleFallback = true, activateAtLoad = false)
+                        return@setResultCallback
+                    }
                     // A receiver rejecting a subtitle must not prevent the downloaded video
                     // from playing. Retry the same LAN file once without side-loaded tracks.
                     loadMedia(
                         session,
                         request.copy(subtitleTracks = emptyList(),
-                            trackPreferences = request.trackPreferences.copy(subtitlesEnabled = false)),
-                        conversion
+                            trackPreferences = request.trackPreferences.copy(subtitlesEnabled = false, preferDutchSubtitles = false)),
+                        conversion,
+                        subtitleFallbackUsed = true
                     )
                     return@setResultCallback
                 }
@@ -712,4 +738,5 @@ private fun MediaTrack.toReceiverTrack(): CastReceiverTrack = CastReceiverTrack(
     },
     language = language
 )
+
 

@@ -19,7 +19,8 @@ enum class CastStartResult {
 sealed interface CastPlaybackEvent {
     data class MediaLoadSucceeded(
         val title: String,
-        val audioConversion: CastAudioConversion = CastAudioConversion.NONE
+        val audioConversion: CastAudioConversion = CastAudioConversion.NONE,
+        val subtitleUnavailable: Boolean = false
     ) : CastPlaybackEvent
     data class MediaLoadFailed(val title: String?, val statusCode: Int? = null) : CastPlaybackEvent
     data class SessionStartFailed(val errorCode: Int) : CastPlaybackEvent
@@ -66,3 +67,4 @@ sealed interface CastUiEvent {
     data object OpenRouteChooser : CastUiEvent
     data class ShowMessage(val messageResId: Int) : CastUiEvent
 }
+

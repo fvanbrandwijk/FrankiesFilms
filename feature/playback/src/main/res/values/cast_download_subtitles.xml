@@ -1,0 +1,3 @@
+<resources>
+    <string name="cast_download_no_subtitle">Casting started, but no compatible subtitle could be sent to the TV.</string>
+</resources>

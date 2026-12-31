@@ -200,4 +200,27 @@ class CastTracksTest {
         assertThat(convert("audio/vnd.dts", isLive = false, durationMs = 0L)).isFalse()
         assertThat(convert("audio/vnd.dts", isLive = false, durationMs = 5_400_000L)).isTrue()
     }
+    @org.junit.Test
+    fun downloadedDutchSubtitleWinsEvenIfEnglishWasSelected() {
+        val tracks = listOf(
+            CastSubtitleTrack("http://test/en.vtt", "text/vtt", "eng", selected = true),
+            CastSubtitleTrack("http://test/nl.vtt", "text/vtt", "dut", label = "Nederlands")
+        )
+        val selected = castableSubtitleTracks(tracks,
+            CastTrackPreferences(subtitlesEnabled = true, subtitleLanguage = "eng", preferDutchSubtitles = true))
+            .single { it.selected }
+        org.junit.Assert.assertEquals("nl", selected.language)
+        org.junit.Assert.assertEquals("http://test/nl.vtt", selected.url)
+    }
+
+    @org.junit.Test
+    fun downloadedSubtitleFallsBackToEnglishWhenDutchUnavailable() {
+        val tracks = listOf(CastSubtitleTrack("http://test/fr.vtt", "text/vtt", "fra"),
+            CastSubtitleTrack("http://test/en.vtt", "text/vtt", "eng"))
+        val selected = castableSubtitleTracks(tracks,
+            CastTrackPreferences(subtitlesEnabled = true, subtitleLanguage = "nl", preferDutchSubtitles = true))
+            .single { it.selected }
+        org.junit.Assert.assertEquals("en", selected.language)
+    }
 }
+

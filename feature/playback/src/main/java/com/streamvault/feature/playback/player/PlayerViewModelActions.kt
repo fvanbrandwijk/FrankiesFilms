@@ -641,6 +641,8 @@ internal fun applyPhoneTrackState(
     externalSubtitle: PlayerExternalSubtitle?,
     hlsSegmentContainer: HlsSegmentContainer?
 ): CastMediaRequest {
+    val localSubtitles = !request.isLive && (request.url.startsWith("content://", ignoreCase = true) ||
+        request.url.startsWith("file://", ignoreCase = true))
     val selectedAudio = audioTracks.firstOrNull { it.isSelected }
     val selectedSubtitle = subtitleTracks.firstOrNull { it.isSelected }
     // Only the added file the phone shows right now; a file the user switched away from stays behind.
@@ -660,8 +662,9 @@ internal fun applyPhoneTrackState(
     return request.copy(
         trackPreferences = CastTrackPreferences(
             audioLanguage = selectedAudio?.language?.takeIf { it.isNotBlank() },
-            subtitlesEnabled = selectedSubtitle != null,
-            subtitleLanguage = subtitleLanguage
+            subtitlesEnabled = localSubtitles || selectedSubtitle != null,
+            subtitleLanguage = subtitleLanguage,
+            preferDutchSubtitles = localSubtitles
         ),
         subtitleTracks = listOfNotNull(castExternalSubtitle) + request.subtitleTracks,
         hlsSegmentFormat = request.hlsSegmentFormat ?: when (hlsSegmentContainer) {
@@ -687,4 +690,5 @@ private fun PlayerViewModel.toPlayerCastUnsupportedMessage(request: CastMediaReq
 
 private fun PlayerViewModel.toPlayerCastPlaybackMessage(event: CastPlaybackEvent): String =
     appContext.getString(event.toCastPlaybackMessageRes())
+
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.isActive
 import com.streamvault.feature.playback.api.CastMediaRequest
 import com.streamvault.feature.playback.api.CastSubtitleTrack
 import com.streamvault.player.SubtitleWebVttConverter
+import com.streamvault.player.LocalCastSubtitleReader
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
@@ -76,7 +77,11 @@ class CastSubtitlePreparer internal constructor(
             }
         } else emptyList()
         // Keep a selected sidecar first, then local embedded tracks; use the receiver's text track menu.
-        val converted = (external + embedded).take(MAX_SUBTITLE_TRACKS)
+        val converted = (external + embedded).let { entries ->
+            if (request.trackPreferences.preferDutchSubtitles) entries.sortedByDescending {
+                castLanguagesMatch(castSubtitleLanguage(it.first), "nl")
+            } else entries
+        }.take(MAX_SUBTITLE_TRACKS)
         val urls = optionalSubtitle { server.publish(converted.map { it.second }) }
         if (urls == null) {
             Log.w(TAG, "No local network address for cast subtitles; sending direct links only")
@@ -209,16 +214,29 @@ private fun isLocalSubtitleMedia(url: String): Boolean =
 private suspend fun readLocalEmbeddedSubtitles(context: Context, url: String): List<MatroskaCastSubtitles.Document> {
     if (!isLocalSubtitleMedia(url)) return emptyList()
     val job = coroutineContext
-    val deadline = SystemClock.elapsedRealtime() + 25_000L
+    val deadline = SystemClock.elapsedRealtime() + 90_000L
     return try {
         context.contentResolver.openAssetFileDescriptor(Uri.parse(url), "r")?.use { asset ->
             asset.createInputStream().use { stream ->
                 val channel = stream.channel
                 val offset = asset.startOffset
                 val length = asset.declaredLength.takeIf { it >= 0 } ?: (channel.size() - offset)
-                MatroskaCastSubtitles.read(channel, offset, length) {
-                    !job.isActive || SystemClock.elapsedRealtime() >= deadline
+                val cancelled = { !job.isActive || SystemClock.elapsedRealtime() >= deadline }
+                val parsed = try {
+                    LocalCastSubtitleReader.read(channel, offset, length, cancelled).map {
+                        MatroskaCastSubtitles.Document(
+                            MatroskaCastSubtitles.Track(it.number.toLong(), it.language, it.label, "media3"),
+                            it.webVtt
+                        )
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.w("CastSubtitlePreparer", "Media3 subtitle extraction: ${e.javaClass.simpleName}")
+                    emptyList()
                 }
+                // Keep the established MKV reader as a fallback for text the newer extractor missed.
+                if (parsed.isNotEmpty() || cancelled()) parsed else
+                    MatroskaCastSubtitles.read(channel, offset, length, cancelled)
             }
         }.orEmpty()
     } catch (_: IOException) {
@@ -229,3 +247,4 @@ private suspend fun readLocalEmbeddedSubtitles(context: Context, url: String): L
         emptyList()
     }
 }
+
