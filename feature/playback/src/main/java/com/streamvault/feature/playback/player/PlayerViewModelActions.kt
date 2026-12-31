@@ -30,6 +30,7 @@ import com.streamvault.feature.playback.cast.CastPlaybackEvent
 import com.streamvault.feature.playback.cast.CastPlaybackReportMode
 import com.streamvault.feature.playback.cast.CastStartResult
 import com.streamvault.feature.playback.cast.castUnsupportedAudioFormatName
+import com.streamvault.feature.playback.cast.isOnlineVod
 import com.streamvault.feature.playback.cast.shouldConvertCastAudio
 import com.streamvault.feature.playback.cast.toCastBuildFailureMessageRes
 import com.streamvault.feature.playback.cast.toCastPlaybackMessageRes
@@ -67,7 +68,8 @@ fun PlayerViewModel.castCurrentMedia(onRouteSelectionRequired: () -> Unit) {
         }
 
         val streamInfo = (result as PlayerCastRequestResult.Success).streamInfo
-        val conversionPreference = playerPreferencesCoordinator.castAudioConversionPreference.first()
+        val conversionPreference = if (request.isOnlineVod) CastAudioConversionPreference.OFF
+            else playerPreferencesCoordinator.castAudioConversionPreference.first()
         val convertAudio = streamInfo != null && shouldConvertCastAudio(
             preference = conversionPreference,
             audioMimeType = playingAudioMimeType,
@@ -621,7 +623,10 @@ private fun PlayerViewModel.toPlayerCastRequestResult(
     streamInfo: StreamInfo? = null
 ): PlayerCastRequestResult = when (result) {
     is CastMediaRequestBuildResult.Success ->
-        PlayerCastRequestResult.Success(withPhoneTrackState(result.request), streamInfo)
+        PlayerCastRequestResult.Success(
+            if (result.request.isOnlineVod) result.request else withPhoneTrackState(result.request),
+            streamInfo
+        )
     is CastMediaRequestBuildResult.Unsupported -> PlayerCastRequestResult.Failure(toPlayerCastMessage(result.reason))
 }
 

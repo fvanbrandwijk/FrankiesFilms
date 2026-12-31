@@ -80,16 +80,16 @@ class CastManager @Inject constructor(
         Log.i("CastTiming", "$stage elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
     }
 
-    /**
-     * A cast waiting for its session. [direct] is what the receiver can fetch itself, or null when
-     * only the phone can serve it; [bridge] asks the phone to convert the audio.
-     */
-    private data class PendingCast(
-        val title: String,
-        val direct: CastMediaRequest?,
-        val bridged: CastMediaRequest?,
-        val bridge: CastAudioBridgeSource?
-    )
+    // A route chooser may outlive the screen that opened it. Keep the original
+    // source kind: a download will also have an HTTP URL after publication.
+    private sealed interface PendingCast {
+        data class Online(val request: CastMediaRequest) : PendingCast
+        data class Assisted(
+            val direct: CastMediaRequest?,
+            val original: CastMediaRequest,
+            val bridge: CastAudioBridgeSource?
+        ) : PendingCast
+    }
 
     /** The phone's converted-audio stream that the receiver plays now. */
     private class ActiveBridge(val session: CastBridgeSession, val url: String, val title: String) {
@@ -129,9 +129,33 @@ class CastManager @Inject constructor(
     }
 
     private fun detachProgressListener() {
+        stopDefaultAudioSelection()
         progressClient?.removeProgressListener(progressListener)
         progressClient = null
         clearPendingTrackSelection()
+    }
+
+    // As in 1.2.8.1, let the receiver choose its own tracks. Some receivers
+    // announce audio late and leave it muted until an audio id is activated.
+    private var onlineContentId: String? = null
+    private val defaultAudioCallback = object : RemoteMediaClient.Callback() {
+        override fun onStatusUpdated() = ensureDefaultAudioTrack()
+        override fun onMetadataUpdated() = ensureDefaultAudioTrack()
+    }
+
+    private fun stopDefaultAudioSelection() {
+        if (onlineContentId == null) return
+        onlineContentId = null
+        progressClient?.unregisterCallback(defaultAudioCallback)
+    }
+
+    private fun ensureDefaultAudioTrack() {
+        val client = progressClient ?: return
+        val status = client.mediaStatus ?: return
+        val info = status.mediaInfo ?: return
+        if (onlineContentId == null || info.contentId != onlineContentId) return
+        val audioIds = info.mediaTracks.orEmpty().filter { it.type == MediaTrack.TYPE_AUDIO }.map { it.id }
+        defaultAudioSelection(audioIds, status.activeTrackIds)?.let { client.setActiveMediaTracks(it) }
     }
 
     /**
@@ -358,10 +382,7 @@ class CastManager @Inject constructor(
         )
         .build()
 
-    /**
-     * Sends [request] to the receiver. With [bridge], the phone converts the audio and serves the
-     * stream; when that fails it falls back to sending the stream as it is, if the receiver can fetch it.
-     */
+    /** Use the original receiver-only path for online movies and episodes. */
     suspend fun startCasting(request: CastMediaRequest, bridge: CastAudioBridgeSource? = null): CastStartResult {
         startedAt = SystemClock.elapsedRealtime()
         timing("request")
@@ -373,6 +394,32 @@ class CastManager @Inject constructor(
         cancelLoad()
         pendingRequest = null
         mediaServer.clearLocalVideo()
+        localCastUrl = null
+        val pending = if (request.isOnlineVod) {
+            val resolved = resolveOnlineVod(request, castUrlRewriter) ?: return CastStartResult.UNSUPPORTED
+            PendingCast.Online(resolved)
+        } else {
+            prepareAssistedCast(request, bridge) ?: return CastStartResult.UNSUPPORTED
+        }
+        pendingRequest = pending
+        val activeSession = resolvedContext.sessionManager.currentCastSession
+        return if (activeSession?.isConnected == true) {
+            pendingRequest = null
+            val loaded = launchPendingCast(activeSession, pending).await()
+            when {
+                loaded -> CastStartResult.STARTED
+                activeSession.remoteMediaClient == null -> CastStartResult.UNAVAILABLE
+                else -> CastStartResult.UNSUPPORTED
+            }
+        } else {
+            CastStartResult.ROUTE_SELECTION_REQUIRED
+        }
+    }
+
+    private suspend fun prepareAssistedCast(
+        request: CastMediaRequest,
+        bridge: CastAudioBridgeSource?
+    ): PendingCast.Assisted? {
         val localSource = isCastLocalVideoUrl(request.url)
         // A receiver cannot open Android content:// or file:// URIs. Serve the selected
         // download on the tablet's LAN address, with real byte ranges for seeking.
@@ -392,7 +439,7 @@ class CastManager @Inject constructor(
         if (receiverRequest == null && bridge == null) {
             Log.w(TAG, "Cast request has no receiver-safe URL (rewrite or HLS required)")
             mediaServer.clearLocalVideo()
-            return CastStartResult.UNSUPPORTED
+            return null
         }
         // Publish only a ready snapshot after route selection. No provider or file scans here.
         val original = if (request.isLive) request else request.copy(
@@ -403,26 +450,11 @@ class CastManager @Inject constructor(
             it.localContainerCompatibilityOnly && receiverRequest != null &&
                 receiverRequest.mimeType !in setOf("video/x-matroska", "video/matroska", "video/mp2t", "video/x-msvideo")
         }
-        val pending = PendingCast(
-            title = request.title,
+        return PendingCast.Assisted(
             direct = receiverRequest,
-            bridged = original,
+            original = original,
             bridge = chosenBridge
         )
-
-        pendingRequest = pending
-        val activeSession = resolvedContext.sessionManager.currentCastSession
-        return if (activeSession?.isConnected == true) {
-            pendingRequest = null
-            val loaded = launchPendingCast(activeSession, pending).await()
-            when {
-                loaded -> CastStartResult.STARTED
-                activeSession.remoteMediaClient == null -> CastStartResult.UNAVAILABLE
-                else -> CastStartResult.UNSUPPORTED
-            }
-        } else {
-            CastStartResult.ROUTE_SELECTION_REQUIRED
-        }
     }
 
     /** Change the receiver's text track without replacing its audio/video selection. */
@@ -487,15 +519,27 @@ class CastManager @Inject constructor(
     }
 
     private fun cancelLoad() {
+        clearPendingTrackSelection()
+        stopDefaultAudioSelection()
         awaitingPlayback = null
         loadSerial++
         loadJob?.cancel()
         loadJob = null
     }
 
-    private suspend fun loadPendingCast(session: CastSession, pending: PendingCast): Boolean {
+    private suspend fun loadPendingCast(session: CastSession, pending: PendingCast): Boolean =
+        when (pending) {
+            is PendingCast.Online -> {
+                stopBridge()
+                subtitlePreparer.stop()
+                loadMedia(session, pending.request, online = true)
+            }
+            is PendingCast.Assisted -> loadAssistedCast(session, pending)
+        }
+
+    private suspend fun loadAssistedCast(session: CastSession, pending: PendingCast.Assisted): Boolean {
         val bridge = pending.bridge
-        val original = pending.bridged ?: return false
+        val original = pending.original
         val subtitles = subtitlePreparer.prepare(original)
         val direct = pending.direct?.copy(subtitleTracks = subtitles, trackPreferences = original.trackPreferences)
         val bridged = original.copy(subtitleTracks = subtitles)
@@ -521,7 +565,7 @@ class CastManager @Inject constructor(
             }
             stopBridge()
             if (direct == null) {
-                _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadFailed(pending.title))
+                _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadFailed(original.title))
                 return false
             }
             return loadMedia(session, direct, CastAudioConversion.FAILED)
@@ -612,6 +656,7 @@ class CastManager @Inject constructor(
         session: CastSession,
         request: CastMediaRequest,
         conversion: CastAudioConversion = CastAudioConversion.NONE,
+        online: Boolean = false,
         activateAtLoad: Boolean = true,
         subtitleFallbackUsed: Boolean = false,
         onRejected: (() -> Unit)? = null
@@ -624,7 +669,13 @@ class CastManager @Inject constructor(
         }
         remoteProgress.onMediaLoaded(request.isLive)
         attachProgressListener(session)
-        val load = buildCastLoad(request, subtitlePreparer, activateAtLoad)
+        val load = if (online) {
+            onlineContentId = request.url
+            remoteMediaClient.registerCallback(defaultAudioCallback)
+            buildOnlineVodLoad(request)
+        } else {
+            buildCastLoad(request, subtitlePreparer, activateAtLoad)
+        }
         val selectedSideloadedTrackId = load.selectedTrack
         val captionReady = load.captionReady
         val initialTrack = load.initialTrack
@@ -643,7 +694,8 @@ class CastManager @Inject constructor(
             if (serial != loadSerial) return@setResultCallback
             if (result.status.isSuccess) {
                 timing("accepted")
-                startTrackSelection(remoteMediaClient, request, selectedSideloadedTrackId, captionReady)
+                if (online) ensureDefaultAudioTrack()
+                else startTrackSelection(remoteMediaClient, request, selectedSideloadedTrackId, captionReady)
                 _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadSucceeded(
                     request.title, conversion,
                     subtitleUnavailable = subtitleFallbackUsed ||
@@ -652,6 +704,7 @@ class CastManager @Inject constructor(
             } else {
                 Log.w(TAG, "Cast media load failed: ${result.status.statusCode}")
                 awaitingPlayback = null
+                if (online) stopDefaultAudioSelection()
                 if (initialTrack != null) {
                     // Some receivers only accept selection after the initial media load.
                     loadMedia(session, request, conversion, activateAtLoad = false, onRejected = onRejected)
@@ -732,8 +785,6 @@ private fun MediaTrack.toReceiverTrack(): CastReceiverTrack = CastReceiverTrack(
     language = language
 )
 
-
-
 internal class CastLoad(
     val data: MediaLoadRequestData,
     val selectedTrack: Long?,
@@ -746,17 +797,7 @@ internal fun buildCastLoad(
     subtitlePreparer: CastSubtitlePreparer,
     activateAtLoad: Boolean
 ): CastLoad {
-    val metadataType = if (request.isLive) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE
-    val metadata = MediaMetadata(metadataType).apply {
-        putString(MediaMetadata.KEY_TITLE, request.title)
-        request.subtitle?.takeIf { it.isNotBlank() }?.let {
-            putString(MediaMetadata.KEY_SUBTITLE, it)
-        }
-        request.artworkUrl?.takeIf { it.isNotBlank() }?.let {
-            addImage(com.google.android.gms.common.images.WebImage(Uri.parse(it)))
-        }
-    }
-
+    val metadata = castMetadata(request)
     val subtitleTracks = castableSubtitleTracks(request.subtitleTracks, request.trackPreferences)
     val mediaTracks = subtitleTracks.mapIndexedNotNull { index, track ->
         try {
@@ -809,4 +850,32 @@ internal fun buildCastLoad(
         .apply { initialTrack?.let { setActiveTrackIds(longArrayOf(it)) } }
         .build()
     return CastLoad(data, selectedSideloadedTrackId, initialTrack, captionReady)
+}
+
+private fun castMetadata(request: CastMediaRequest): MediaMetadata {
+    val metadataType = if (request.isLive) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE
+    return MediaMetadata(metadataType).apply {
+        putString(MediaMetadata.KEY_TITLE, request.title)
+        request.subtitle?.takeIf { it.isNotBlank() }?.let {
+            putString(MediaMetadata.KEY_SUBTITLE, it)
+        }
+        request.artworkUrl?.takeIf { it.isNotBlank() }?.let {
+            addImage(com.google.android.gms.common.images.WebImage(Uri.parse(it)))
+        }
+    }
+}
+
+/** Same LOAD fields as the original v1.2.8.1 online player. No phone-hosted resources. */
+internal fun buildOnlineVodLoad(request: CastMediaRequest): CastLoad {
+    val mediaInfo = MediaInfo.Builder(request.url)
+        .setContentType(request.mimeType ?: CastMediaRequestFactory.MIME_HLS)
+        .setStreamType(MediaInfo.STREAM_TYPE_BUFFERED)
+        .setMetadata(castMetadata(request))
+        .build()
+    val data = MediaLoadRequestData.Builder()
+        .setMediaInfo(mediaInfo)
+        .setAutoplay(true)
+        .setCurrentTime(request.startPositionMs)
+        .build()
+    return CastLoad(data, selectedTrack = null, initialTrack = null, captionReady = null)
 }

@@ -78,7 +78,7 @@ class CastMediaServerTest {
     }
 
     @Test
-    fun receiverLoadActivatesDutchAndServesVttForBothSources() = runTest {
+    fun assistedLoadSupportsEmbeddedAndExternalCaptions() = runTest {
         val text = "WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nTien\n"
         val preparer = CastSubtitlePreparer(
             loader = { text.toByteArray() }, server = server,
