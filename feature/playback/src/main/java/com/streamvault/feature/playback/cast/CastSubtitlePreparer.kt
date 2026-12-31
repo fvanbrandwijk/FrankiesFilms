@@ -50,14 +50,42 @@ class CastSubtitlePreparer internal constructor(
         loader = DefaultCastSubtitleLoader(context, okHttpClient),
         server = server,
         converter = SubtitleWebVttConverter::toWebVtt,
-        cache = DownloadCaptionCache(context)
+        cache = DownloadCaptionCache(context),
+        embeddedReader = { readLocalEmbeddedSubtitles(context, it) }
     )
 
     private val workers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private class Snapshot(val url: String) {
+        @Volatile var finished = false
         @Volatile var documents = emptyList<MatroskaCastSubtitles.Document>()
     }
     @Volatile private var current: Snapshot? = null
+
+    // Reserve one receiver URL for a Dutch track still being extracted at LOAD.
+    // Activation is deferred until bytes are available, without reloading the film.
+    @Volatile private var lateTrack: Pair<String, Snapshot>? = null
+
+    internal fun pendingCaption(url: String): (() -> Boolean)? {
+        val (path, snapshot) = lateTrack ?: return null
+        if (path != url) return null
+        return { dutchDocument(snapshot) != null }
+    }
+
+    private fun dutchDocument(snapshot: Snapshot) = snapshot.documents.firstOrNull {
+        castLanguagesMatch(it.track.language, "nl") ||
+            castLanguagesMatch(castSubtitleLanguage(CastSubtitleTrack("", CAST_MIME_VTT, it.track.language, it.track.label)), "nl")
+    }
+
+    @Synchronized
+    internal fun beginCast(request: CastMediaRequest) {
+        if (!request.isLive && isLocalSubtitleMedia(request.url) && current?.url != request.url) {
+            openMovie(request.url)
+        }
+        prefetched = request.subtitleTracks.sortedByDescending { castLanguagesMatch(castSubtitleLanguage(it), "nl") }
+            .distinctBy { it.url }.take(MAX_SUBTITLE_TRACKS).associateWith { externalSource(it) }
+    }
+
+    @Volatile private var prefetched = emptyMap<CastSubtitleTrack, () -> ByteArray?>()
 
     suspend fun indexDownload(url: String) {
         if (isLocalSubtitleMedia(url)) optionalSubtitle { cache?.warm(url) }
@@ -75,11 +103,14 @@ class CastSubtitlePreparer internal constructor(
             val ready = optionalSubtitle { cache?.read(url) }.orEmpty()
             if (ready.isNotEmpty()) {
                 snapshot.documents = ready
+                snapshot.finished = true
                 return@launch
             }
             if (current !== snapshot) return@launch
-            indexDownload(url)
-            snapshot.documents = optionalSubtitle { cache?.read(url) ?: embeddedReader(url) }.orEmpty()
+            // A storage provider may support playback but expose no stable cache key.
+            // Read the selected movie independently of the background indexing queue.
+            snapshot.documents = optionalSubtitle { embeddedReader(url) }.orEmpty()
+            snapshot.finished = true
         }
     }
 
@@ -89,7 +120,7 @@ class CastSubtitlePreparer internal constructor(
         workers.launch {
             content.complete(optionalSubtitle { convert(track)?.toByteArray() })
         }
-        return { runCatching { content.get(3, TimeUnit.SECONDS) }.getOrNull() }
+        return { runCatching { content.get(9, TimeUnit.SECONDS) }.getOrNull() }
     }
 
     /**
@@ -103,9 +134,11 @@ class CastSubtitlePreparer internal constructor(
             .sortedByDescending { request.trackPreferences.preferDutchSubtitles && castLanguagesMatch(castSubtitleLanguage(it), "nl") }
             .distinctBy { it.url.trim() }
             .take(MAX_SUBTITLE_TRACKS)
-        val external = candidates.map { it to externalSource(it) }
+        val external = candidates.map { it to (prefetched[it] ?: externalSource(it)) }
+        val snapshot = current?.takeIf { !request.isLive && it.url == request.url }
+        val scanning = snapshot?.finished == false
         val embedded = if (!request.isLive && isLocalSubtitleMedia(request.url)) {
-            current?.takeIf { it.url == request.url }?.documents.orEmpty().map { document ->
+            snapshot?.documents.orEmpty().map { document ->
                 val bytes = document.webVtt.toByteArray()
                 CastSubtitleTrack(
                     url = "embedded:${document.track.number}",
@@ -116,24 +149,36 @@ class CastSubtitlePreparer internal constructor(
             }
         } else emptyList()
         // Keep a selected sidecar first, then local embedded tracks; use the receiver's text track menu.
-        val converted = (external + embedded).let { entries ->
+        val pending = if (snapshot != null && scanning && embedded.isEmpty() &&
+            request.trackPreferences.preferDutchSubtitles &&
+            candidates.isEmpty()) {
+            val source: () -> ByteArray? = { dutchDocument(snapshot)?.webVtt?.toByteArray() }
+            listOf(CastSubtitleTrack("embedded:pending", CAST_MIME_VTT, "nl") to source)
+        } else emptyList()
+        val converted = (embedded + external + pending).let { entries ->
             if (request.trackPreferences.preferDutchSubtitles) entries.sortedByDescending {
                 castLanguagesMatch(castSubtitleLanguage(it.first), "nl")
             } else entries
         }.take(MAX_SUBTITLE_TRACKS)
+        lateTrack = null
         val urls = optionalSubtitle { server.publishSources(converted.map { it.second }) }
         if (urls == null) {
             Log.w(TAG, "No local network address for cast subtitles; sending direct links only")
             return@withContext directlyFetchable(candidates)
         }
         val served = converted.zip(urls) { (track, _), url ->
+            if (track.url == "embedded:pending" && snapshot != null) lateTrack = url to snapshot
             track.copy(url = url, mimeType = CAST_MIME_VTT, headers = emptyMap())
         }
         val convertedUrls = converted.mapTo(hashSetOf()) { it.first.url }
         served + directlyFetchable(candidates.filterNot { it.url in convertedUrls })
     }
 
-    fun stop() = server.clearSubtitles()
+    fun stop() {
+        lateTrack = null
+        prefetched = emptyMap()
+        server.clearSubtitles()
+    }
 
     /** A broken subtitle or non-seekable file must never abort video playback. */
     private suspend fun <T> optionalSubtitle(block: suspend () -> T): T? = try {

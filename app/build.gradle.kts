@@ -88,8 +88,8 @@ android {
         applicationId = "com.streamvault.app.frankiesfilms.preview"
         minSdk = 25
         targetSdk = 36
-        versionCode = 40
-        versionName = "1.3.0.7"
+        versionCode = 41
+        versionName = "1.3.0.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TRAKT_CLIENT_ID", buildStringLiteral(traktClientId))
         buildConfigField("String", "TRAKT_REDIRECT_URI", buildStringLiteral(traktRedirectUri))

@@ -143,6 +143,7 @@ class CastManager @Inject constructor(
         val contentId: String,
         val preferences: CastTrackPreferences,
         val selectedSideloadedTrackId: Long?,
+        val captionReady: (() -> Boolean)?,
         val deadlineMs: Long
     ) {
         var inFlight = false
@@ -158,7 +159,8 @@ class CastManager @Inject constructor(
     private fun startTrackSelection(
         client: RemoteMediaClient,
         request: CastMediaRequest,
-        selectedSideloadedTrackId: Long?
+        selectedSideloadedTrackId: Long?,
+        captionReady: (() -> Boolean)?
     ) {
         clearPendingTrackSelection()
         pendingTrackSelection = PendingTrackSelection(
@@ -166,7 +168,12 @@ class CastManager @Inject constructor(
             contentId = request.url,
             preferences = request.trackPreferences,
             selectedSideloadedTrackId = selectedSideloadedTrackId,
-            deadlineMs = SystemClock.elapsedRealtime() + if (request.trackPreferences.preferDutchSubtitles) 15_000L else TRACK_SELECTION_WAIT_MS
+            captionReady = captionReady,
+            deadlineMs = SystemClock.elapsedRealtime() + when {
+                captionReady != null -> 95_000L
+                request.trackPreferences.preferDutchSubtitles -> 15_000L
+                else -> TRACK_SELECTION_WAIT_MS
+            }
         )
         client.registerCallback(trackSelectionCallback)
         mainHandler.removeCallbacks(trackSelectionPoll)
@@ -190,6 +197,10 @@ class CastManager @Inject constructor(
     private fun applyPendingTrackSelection() {
         val pending = pendingTrackSelection ?: return
         val expired = SystemClock.elapsedRealtime() >= pending.deadlineMs
+        if (pending.captionReady?.invoke() == false) {
+            if (expired) clearPendingTrackSelection()
+            return
+        }
         val status = pending.client.mediaStatus
         val mediaInfo = status?.mediaInfo
         if (status == null || mediaInfo == null || mediaInfo.contentId != pending.contentId) {
@@ -387,6 +398,7 @@ class CastManager @Inject constructor(
         val original = if (request.isLive) request else request.copy(
             trackPreferences = request.trackPreferences.copy(subtitlesEnabled = true, preferDutchSubtitles = true)
         )
+        subtitlePreparer.beginCast(original)
         val chosenBridge = bridge?.takeUnless {
             it.localContainerCompatibilityOnly && receiverRequest != null &&
                 receiverRequest.mimeType !in setOf("video/x-matroska", "video/matroska", "video/mp2t", "video/x-msvideo")
@@ -600,6 +612,7 @@ class CastManager @Inject constructor(
         session: CastSession,
         request: CastMediaRequest,
         conversion: CastAudioConversion = CastAudioConversion.NONE,
+        activateAtLoad: Boolean = true,
         subtitleFallbackUsed: Boolean = false,
         onRejected: (() -> Unit)? = null
     ): Boolean {
@@ -643,6 +656,10 @@ class CastManager @Inject constructor(
             ?.let(::sideloadedSubtitleTrackId)
             ?.takeIf { id -> mediaTracks.any { it.id == id } }
 
+        val captionReady = subtitleTracks.firstOrNull { it.selected }?.let {
+            subtitlePreparer.pendingCaption(it.url)
+        }
+        val initialTrack = selectedSideloadedTrackId?.takeIf { activateAtLoad && captionReady?.invoke() != false }
         val mediaInfo = MediaInfo.Builder(request.url)
             .setContentType(request.mimeType ?: DEFAULT_CONTENT_TYPE)
             .setStreamType(if (request.isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
@@ -678,12 +695,13 @@ class CastManager @Inject constructor(
                 .setMediaInfo(mediaInfo)
                 .setAutoplay(true)
                 .setCurrentTime(request.startPositionMs)
+                .apply { initialTrack?.let { setActiveTrackIds(longArrayOf(it)) } }
                 .build()
         ).setResultCallback { result ->
             if (serial != loadSerial) return@setResultCallback
             if (result.status.isSuccess) {
                 timing("accepted")
-                startTrackSelection(remoteMediaClient, request, selectedSideloadedTrackId)
+                startTrackSelection(remoteMediaClient, request, selectedSideloadedTrackId, captionReady)
                 _playbackEvents.tryEmit(CastPlaybackEvent.MediaLoadSucceeded(
                     request.title, conversion,
                     subtitleUnavailable = subtitleFallbackUsed ||
@@ -692,6 +710,11 @@ class CastManager @Inject constructor(
             } else {
                 Log.w(TAG, "Cast media load failed: ${result.status.statusCode}")
                 awaitingPlayback = null
+                if (initialTrack != null) {
+                    // Some receivers only accept selection after the initial media load.
+                    loadMedia(session, request, conversion, activateAtLoad = false, onRejected = onRejected)
+                    return@setResultCallback
+                }
                 if (mediaTracks.isNotEmpty() && !subtitleFallbackUsed) {
                     loadMedia(
                         session,

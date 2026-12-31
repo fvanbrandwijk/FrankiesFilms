@@ -46,6 +46,37 @@ class CastMediaServerTest {
         }
     }
 
+    @Test
+    fun lateDutchCaptionsUseTheOriginalUrlWithoutReloadingTheMovie() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val preparer = CastSubtitlePreparer(
+            loader = { null }, server = server, converter = { _, _, _ -> null },
+            embeddedReader = {
+                gate.await()
+                listOf(MatroskaCastSubtitles.Document(
+                    MatroskaCastSubtitles.Track(1L, "nld", null, "media3"), "WEBVTT\n\n"
+                ))
+            }
+        )
+        val request = CastMediaRequest("content://downloads/late", "Film",
+            trackPreferences = com.streamvault.feature.playback.api.CastTrackPreferences(
+                subtitlesEnabled = true, preferDutchSubtitles = true
+            ))
+        preparer.beginCast(request)
+        val track = preparer.prepare(request).single()
+        val ready = preparer.pendingCaption(track.url)!!
+        assertThat(ready()).isFalse()
+        gate.complete(Unit)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.withTimeout(5000) {
+                while (!ready()) kotlinx.coroutines.delay(10)
+            }
+            assertThat(URL(track.url).readText()).isEqualTo("WEBVTT\n\n")
+        }
+        preparer.stop()
+        assertThat(preparer.pendingCaption(track.url)).isNull()
+    }
+
     @After
     fun tearDown() = server.stop()
 
