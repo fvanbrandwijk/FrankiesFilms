@@ -624,62 +624,11 @@ class CastManager @Inject constructor(
         }
         remoteProgress.onMediaLoaded(request.isLive)
         attachProgressListener(session)
-        val metadataType = if (request.isLive) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE
-        val metadata = MediaMetadata(metadataType).apply {
-            putString(MediaMetadata.KEY_TITLE, request.title)
-            request.subtitle?.takeIf { it.isNotBlank() }?.let {
-                putString(MediaMetadata.KEY_SUBTITLE, it)
-            }
-            request.artworkUrl?.takeIf { it.isNotBlank() }?.let {
-                addImage(com.google.android.gms.common.images.WebImage(Uri.parse(it)))
-            }
-        }
-
-        val subtitleTracks = castableSubtitleTracks(request.subtitleTracks, request.trackPreferences)
-        val mediaTracks = subtitleTracks.mapIndexedNotNull { index, track ->
-            try {
-                MediaTrack.Builder(sideloadedSubtitleTrackId(index), MediaTrack.TYPE_TEXT)
-                .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
-                .setContentId(track.url)
-                .setContentType(track.mimeType)
-                .apply {
-                    track.language?.takeIf { it.isNotBlank() }?.let(::setLanguage)
-                    (track.label ?: track.language)?.takeIf { it.isNotBlank() }?.let(::setName)
-                }
-                .build()
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-        }
-        val selectedSideloadedTrackId = subtitleTracks.indexOfFirst { it.selected }
-            .takeIf { it >= 0 }
-            ?.let(::sideloadedSubtitleTrackId)
-            ?.takeIf { id -> mediaTracks.any { it.id == id } }
-
-        val captionReady = subtitleTracks.firstOrNull { it.selected }?.let {
-            subtitlePreparer.pendingCaption(it.url)
-        }
-        val initialTrack = selectedSideloadedTrackId?.takeIf { activateAtLoad && captionReady?.invoke() != false }
-        val mediaInfo = MediaInfo.Builder(request.url)
-            .setContentType(request.mimeType ?: DEFAULT_CONTENT_TYPE)
-            .setStreamType(if (request.isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
-            .setMetadata(metadata)
-            .apply {
-                if (mediaTracks.isNotEmpty()) setMediaTracks(mediaTracks)
-                when (request.hlsSegmentFormat) {
-                    CastHlsSegmentFormat.TS -> {
-                        setHlsSegmentFormat(HlsSegmentFormat.TS)
-                        setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
-                    }
-                    CastHlsSegmentFormat.FMP4 -> {
-                        setHlsSegmentFormat(HlsSegmentFormat.FMP4)
-                        setHlsVideoSegmentFormat(HlsVideoSegmentFormat.FMP4)
-                    }
-                    null -> Unit
-                }
-            }
-            .build()
-
+        val load = buildCastLoad(request, subtitlePreparer, activateAtLoad)
+        val selectedSideloadedTrackId = load.selectedTrack
+        val captionReady = load.captionReady
+        val initialTrack = load.initialTrack
+        val mediaTracks = load.data.mediaInfo?.mediaTracks.orEmpty()
         clearPendingTrackSelection()
         activeBridge?.takeIf { conversion == CastAudioConversion.CONVERTED && it.url == request.url }?.let { active ->
             if (active.client !== remoteMediaClient) {
@@ -690,14 +639,7 @@ class CastManager @Inject constructor(
         }
         awaitingPlayback = request.url
         timing("load conversion=$conversion captions=${mediaTracks.size}")
-        remoteMediaClient.load(
-            MediaLoadRequestData.Builder()
-                .setMediaInfo(mediaInfo)
-                .setAutoplay(true)
-                .setCurrentTime(request.startPositionMs)
-                .apply { initialTrack?.let { setActiveTrackIds(longArrayOf(it)) } }
-                .build()
-        ).setResultCallback { result ->
+        remoteMediaClient.load(load.data).setResultCallback { result ->
             if (serial != loadSerial) return@setResultCallback
             if (result.status.isSuccess) {
                 timing("accepted")
@@ -767,7 +709,6 @@ class CastManager @Inject constructor(
 
     private companion object {
         const val TAG = "CastManager"
-        const val DEFAULT_CONTENT_TYPE = "application/x-mpegURL"
         const val PROGRESS_INTERVAL_MS = 1_000L
         const val ROUTE_SELECTION_CANCEL_CHECK_DELAY_MS = 1_000L
 
@@ -792,3 +733,80 @@ private fun MediaTrack.toReceiverTrack(): CastReceiverTrack = CastReceiverTrack(
 )
 
 
+
+internal class CastLoad(
+    val data: MediaLoadRequestData,
+    val selectedTrack: Long?,
+    val initialTrack: Long?,
+    val captionReady: (() -> Boolean)?
+)
+
+internal fun buildCastLoad(
+    request: CastMediaRequest,
+    subtitlePreparer: CastSubtitlePreparer,
+    activateAtLoad: Boolean
+): CastLoad {
+    val metadataType = if (request.isLive) MediaMetadata.MEDIA_TYPE_TV_SHOW else MediaMetadata.MEDIA_TYPE_MOVIE
+    val metadata = MediaMetadata(metadataType).apply {
+        putString(MediaMetadata.KEY_TITLE, request.title)
+        request.subtitle?.takeIf { it.isNotBlank() }?.let {
+            putString(MediaMetadata.KEY_SUBTITLE, it)
+        }
+        request.artworkUrl?.takeIf { it.isNotBlank() }?.let {
+            addImage(com.google.android.gms.common.images.WebImage(Uri.parse(it)))
+        }
+    }
+
+    val subtitleTracks = castableSubtitleTracks(request.subtitleTracks, request.trackPreferences)
+    val mediaTracks = subtitleTracks.mapIndexedNotNull { index, track ->
+        try {
+            MediaTrack.Builder(sideloadedSubtitleTrackId(index), MediaTrack.TYPE_TEXT)
+            .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+            .setContentId(track.url)
+            .setContentType(track.mimeType)
+            .apply {
+                track.language?.takeIf { it.isNotBlank() }?.let(::setLanguage)
+                (track.label ?: track.language)?.takeIf { it.isNotBlank() }?.let(::setName)
+            }
+            .build()
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+    val selectedSideloadedTrackId = subtitleTracks.indexOfFirst { it.selected }
+        .takeIf { it >= 0 }
+        ?.let(::sideloadedSubtitleTrackId)
+        ?.takeIf { id -> mediaTracks.any { it.id == id } }
+
+    val captionReady = subtitleTracks.firstOrNull { it.selected }?.let {
+        subtitlePreparer.pendingCaption(it.url)
+    }
+    val initialTrack = selectedSideloadedTrackId?.takeIf { activateAtLoad && captionReady?.invoke() != false }
+    val mediaInfo = MediaInfo.Builder(request.url)
+        .setContentType(request.mimeType ?: "application/x-mpegURL")
+        .setStreamType(if (request.isLive) MediaInfo.STREAM_TYPE_LIVE else MediaInfo.STREAM_TYPE_BUFFERED)
+        .setMetadata(metadata)
+        .apply {
+            if (mediaTracks.isNotEmpty()) setMediaTracks(mediaTracks)
+            when (request.hlsSegmentFormat) {
+                CastHlsSegmentFormat.TS -> {
+                    setHlsSegmentFormat(HlsSegmentFormat.TS)
+                    setHlsVideoSegmentFormat(HlsVideoSegmentFormat.MPEG2_TS)
+                }
+                CastHlsSegmentFormat.FMP4 -> {
+                    setHlsSegmentFormat(HlsSegmentFormat.FMP4)
+                    setHlsVideoSegmentFormat(HlsVideoSegmentFormat.FMP4)
+                }
+                null -> Unit
+            }
+        }
+        .build()
+
+    val data = MediaLoadRequestData.Builder()
+        .setMediaInfo(mediaInfo)
+        .setAutoplay(true)
+        .setCurrentTime(request.startPositionMs)
+        .apply { initialTrack?.let { setActiveTrackIds(longArrayOf(it)) } }
+        .build()
+    return CastLoad(data, selectedSideloadedTrackId, initialTrack, captionReady)
+}

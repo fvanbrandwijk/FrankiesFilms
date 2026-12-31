@@ -77,6 +77,52 @@ class CastMediaServerTest {
         assertThat(preparer.pendingCaption(track.url)).isNull()
     }
 
+    @Test
+    fun receiverLoadActivatesDutchAndServesVttForBothSources() = runTest {
+        val text = "WEBVTT\n\n00:00:10.000 --> 00:00:12.000\nTien\n"
+        val preparer = CastSubtitlePreparer(
+            loader = { text.toByteArray() }, server = server,
+            converter = { bytes, _, _ -> String(bytes) },
+            embeddedReader = { listOf(MatroskaCastSubtitles.Document(
+                MatroskaCastSubtitles.Track(1L, "dut", null, "media3"), text
+            )) }
+        )
+        for (local in listOf(false, true)) {
+            val request = CastMediaRequest(
+                url = if (local) "content://downloads/movie" else "https://example.test/movie.mp4",
+                title = "Film", mimeType = "video/mp4", startPositionMs = 10000L,
+                subtitleTracks = if (local) emptyList() else listOf(
+                    CastSubtitleTrack("https://example.test/en.vtt", "text/vtt", "en"),
+                    CastSubtitleTrack("https://example.test/nl.vtt", "text/vtt", "nl")
+                ),
+                trackPreferences = com.streamvault.feature.playback.api.CastTrackPreferences(
+                    subtitlesEnabled = true, preferDutchSubtitles = true
+                )
+            )
+            preparer.beginCast(request)
+            val prepared = preparer.prepare(request)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeout(5000) {
+                    while (preparer.pendingCaption(prepared.first().url)?.invoke() == false)
+                        kotlinx.coroutines.delay(10)
+                }
+            }
+            val receiver = request.copy(
+                url = if (local) "http://127.0.0.1/movie.mp4" else request.url, subtitleTracks = prepared
+            )
+            val load = buildCastLoad(receiver, preparer, true).data
+            val active = load.activeTrackIds!!.single()
+            val track = load.mediaInfo!!.mediaTracks!!.single { it.id == active }
+            assertThat(track.language).isEqualTo("nl")
+            assertThat(load.currentTime).isEqualTo(10000L)
+            assertThat(URL(track.contentId!!).readText()).isEqualTo(text)
+            val retry = buildCastLoad(receiver, preparer, false).data
+            assertThat(retry.activeTrackIds?.size ?: 0).isEqualTo(0)
+            assertThat(retry.mediaInfo!!.mediaTracks!!.size).isEqualTo(prepared.size)
+            preparer.stop()
+        }
+    }
+
     @After
     fun tearDown() = server.stop()
 
