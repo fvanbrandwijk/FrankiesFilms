@@ -17,7 +17,8 @@ data class CastBridgeRequest(
     /** VOD only: total duration; required for a VOD bridge. */
     val durationMs: Long? = null,
     /** Language of the audio track to convert, or null for the stream's default. */
-    val audioLanguage: String? = null
+    val audioLanguage: String? = null,
+    val subtitleLanguage: String? = null
 )
 
 /** A file the receiver asked for. */

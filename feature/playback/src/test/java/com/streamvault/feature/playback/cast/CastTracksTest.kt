@@ -200,4 +200,16 @@ class CastTracksTest {
         assertThat(convert("audio/vnd.dts", isLive = false, durationMs = 0L)).isFalse()
         assertThat(convert("audio/vnd.dts", isLive = false, durationMs = 5_400_000L)).isTrue()
     }
+
+    @Test fun lateDutchTrackKeepsCurrentAudioAndVideo() {
+        val prefs = CastTrackPreferences(subtitlesEnabled = true, subtitleLanguage = "nl")
+        val first = listOf(video, frenchAudio, englishText)
+        val active = listOf(3L, 2L, 4L)
+        assertThat(desiredCastTextId(first, prefs, null)).isNull()
+        assertThat(chooseCastActiveTrackIds(first, active, prefs, null)).isNull()
+        val later = first + CastReceiverTrack(8L, CastReceiverTrackType.TEXT, "nld")
+        assertThat(desiredCastTextId(later, prefs, null)).isEqualTo(8L)
+        assertThat(chooseCastActiveTrackIds(later, active, prefs, null)).containsExactly(3L, 2L, 8L)
+        assertThat(chooseCastActiveTrackIds(later, listOf(3L, 2L, 8L), prefs, null)).isNull()
+    }
 }

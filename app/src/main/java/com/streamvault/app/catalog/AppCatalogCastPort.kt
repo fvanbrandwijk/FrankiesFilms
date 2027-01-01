@@ -78,7 +78,11 @@ class AppCatalogCastPort internal constructor(
                 CatalogCastStartResult.Unsupported(CatalogMessage.CastUnsupported)
 
             is CastMediaRequestBuildResult.Success ->
-                mapStartResult(operations.startCasting(buildResult.request))
+                mapStartResult(operations.startCasting(buildResult.request.copy(
+                    trackPreferences = buildResult.request.trackPreferences.copy(
+                        subtitlesEnabled = true, subtitleLanguage = "nl"
+                    )
+                )))
         }
     }
 

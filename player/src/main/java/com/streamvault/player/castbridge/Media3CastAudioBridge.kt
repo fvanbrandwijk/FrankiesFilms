@@ -66,6 +66,12 @@ private class Media3CastBridgeSession(
         if (isLive) CastBridgeSegmentStore.Mode.Live()
         else CastBridgeSegmentStore.Mode.Vod(vodDurationUs.coerceAtLeast(1L), VOD_SEGMENT_DURATION_US)
     )
+    private val captions = request.subtitleLanguage?.takeUnless { isLive }?.let {
+        CastVodCaptions(vodDurationUs, VOD_SEGMENT_DURATION_US, it).apply {
+            seek(startVodIndex * VOD_SEGMENT_DURATION_US)
+        }
+    }
+    @Volatile private var hasText = false
     private val thread = HandlerThread("CastAudioBridge").apply { start() }
     private val handler = Handler(thread.looper)
     private var player: ExoPlayer? = null
@@ -108,10 +114,26 @@ private class Media3CastBridgeSession(
         }
     }
 
-    override fun read(name: String): CastBridgeResource? = store.read(name)
+    override fun read(name: String): CastBridgeResource? {
+        if (hasText && captions != null) {
+            if (name == "video.m3u8") return store.read(BRIDGE_PLAYLIST_NAME)
+            if (name.endsWith(".m3u8") || name.endsWith(".vtt")) return captions.read(name)
+        }
+        return store.read(name)
+    }
+
+    private val captionClock = object : Runnable {
+        override fun run() {
+            val current = player ?: return
+            if (released || captions == null) return
+            if (current.playbackState == Player.STATE_READY) captions.advance(current.currentPosition * 1000L)
+            handler.postDelayed(this, 150L)
+        }
+    }
 
     override fun stop() {
         if (_state.value !is CastBridgeState.Failed) _state.value = CastBridgeState.Stopped
+        captions?.close()
         store.close()
         handler.post {
             released = true
@@ -145,7 +167,8 @@ private class Media3CastBridgeSession(
                 // segment at every adaptive switch.
                 .setMaxVideoSize(MAX_VIDEO_WIDTH, MAX_VIDEO_HEIGHT)
                 .setForceHighestSupportedBitrate(true)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .setPreferredTextLanguage(request.subtitleLanguage)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, captions == null)
                 .setTrackTypeDisabled(C.TRACK_TYPE_METADATA, true)
                 .build()
         }
@@ -160,6 +183,7 @@ private class Media3CastBridgeSession(
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         player = exoPlayer
+        if (captions != null) handler.post(captionClock)
         Log.i(
             TAG,
             "bridge start live=$isLive type=$resolvedStreamType startSegment=$startVodIndex " +
@@ -202,7 +226,11 @@ private class Media3CastBridgeSession(
             outputLooper: android.os.Looper,
             extensionRendererMode: Int,
             out: ArrayList<Renderer>
-        ) = Unit
+        ) {
+            if (captions != null) {
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+            }
+        }
 
         override fun buildMetadataRenderers(
             context: Context,
@@ -224,7 +252,22 @@ private class Media3CastBridgeSession(
     }
 
     private inner class PlayerListener : Player.Listener {
+        override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
+            captions?.cue(cueGroup.presentationTimeUs, cueGroup.cues.mapNotNull { it.text }.joinToString("\n"))
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
+            if (captions != null && !hasText) {
+                val preferred = request.subtitleLanguage?.substringBefore('-')
+                hasText = tracks.groups.any { group ->
+                    group.type == C.TRACK_TYPE_TEXT && (0 until group.length).any { index ->
+                        val lang = group.getTrackFormat(index).language?.substringBefore('-')
+                        group.isTrackSelected(index) && (lang.equals(preferred, ignoreCase = true) ||
+                            (lang in dutchCodes && preferred in dutchCodes))
+                    }
+                }
+                Log.i(TAG, "Cast VOD text selected=$hasText")
+            }
             if (tracks.groups.isEmpty()) return
             val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
             val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
@@ -236,7 +279,10 @@ private class Media3CastBridgeSession(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             Log.i(TAG, "bridge player state=$playbackState segments=${store.liveSegmentCount}")
-            if (playbackState == Player.STATE_ENDED) pipeline.onEndOfStream()
+            if (playbackState == Player.STATE_ENDED) {
+                captions?.advance(vodDurationUs)
+                pipeline.onEndOfStream()
+            }
         }
 
         override fun onPositionDiscontinuity(
@@ -299,6 +345,7 @@ private class Media3CastBridgeSession(
         producingFromVodIndex = index
         lastStoredVodIndex = index - 1
         pipeline.restartTimeline(discontinuity = false, newPolicy = SegmentationPolicy.Vod(VOD_SEGMENT_DURATION_US, index))
+        captions?.seek(index * VOD_SEGMENT_DURATION_US)
         exoPlayer.seekTo(index * VOD_SEGMENT_DURATION_US / 1_000L)
         if (exoPlayer.playbackState == Player.STATE_ENDED || exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
     }
@@ -307,6 +354,7 @@ private class Media3CastBridgeSession(
         if (_state.value is CastBridgeState.Failed || _state.value == CastBridgeState.Stopped) return
         Log.w(TAG, "bridge failed reason=$reason")
         _state.value = CastBridgeState.Failed(reason)
+        captions?.close()
         store.close()
         released = true
         player?.release()
@@ -315,6 +363,7 @@ private class Media3CastBridgeSession(
     }
 
     companion object {
+        private val dutchCodes = setOf("nl", "nld", "dut")
         private const val TAG = "CastAudioBridge"
         private const val VOD_SEGMENT_DURATION_US = 6_000_000L
         private const val VOD_SEGMENTS_AHEAD = 10

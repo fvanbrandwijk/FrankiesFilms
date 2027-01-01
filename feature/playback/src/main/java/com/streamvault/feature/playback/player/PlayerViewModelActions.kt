@@ -619,7 +619,8 @@ private fun PlayerViewModel.withPhoneTrackState(request: CastMediaRequest): Cast
         audioTracks = playerEngine.availableAudioTracks.value,
         subtitleTracks = playerEngine.availableSubtitleTracks.value,
         externalSubtitle = playerEngine.currentExternalSubtitle(),
-        hlsSegmentContainer = playerEngine.currentHlsSegmentContainer()
+        hlsSegmentContainer = playerEngine.currentHlsSegmentContainer(),
+        autoDutch = !request.isLive && activeVodTrackPreferences?.subtitle?.disabled != true
     )
 
 internal fun applyPhoneTrackState(
@@ -627,7 +628,8 @@ internal fun applyPhoneTrackState(
     audioTracks: List<PlayerTrack>,
     subtitleTracks: List<PlayerTrack>,
     externalSubtitle: PlayerExternalSubtitle?,
-    hlsSegmentContainer: HlsSegmentContainer?
+    hlsSegmentContainer: HlsSegmentContainer?,
+    autoDutch: Boolean = false
 ): CastMediaRequest {
     val selectedAudio = audioTracks.firstOrNull { it.isSelected }
     val selectedSubtitle = subtitleTracks.firstOrNull { it.isSelected }
@@ -648,8 +650,8 @@ internal fun applyPhoneTrackState(
     return request.copy(
         trackPreferences = CastTrackPreferences(
             audioLanguage = selectedAudio?.language?.takeIf { it.isNotBlank() },
-            subtitlesEnabled = selectedSubtitle != null,
-            subtitleLanguage = subtitleLanguage
+            subtitlesEnabled = selectedSubtitle != null || autoDutch,
+            subtitleLanguage = subtitleLanguage ?: "nl".takeIf { autoDutch && selectedSubtitle == null }
         ),
         subtitleTracks = listOfNotNull(castExternalSubtitle) + request.subtitleTracks,
         hlsSegmentFormat = request.hlsSegmentFormat ?: when (hlsSegmentContainer) {

@@ -126,7 +126,12 @@ class CastManager @Inject constructor(
         val contentId: String,
         val preferences: CastTrackPreferences,
         val selectedSideloadedTrackId: Long?,
-        var statusUpdatesLeft: Int
+        val expiresAt: Long,
+        var matched: Boolean = false,
+        var nextAttempt: Long = 0,
+        var attempts: Int = 0,
+        var lastChoice: List<Long>? = null,
+        var sending: Boolean = false
     )
 
     private var pendingTrackSelection: PendingTrackSelection? = null
@@ -146,38 +151,68 @@ class CastManager @Inject constructor(
             contentId = request.url,
             preferences = request.trackPreferences,
             selectedSideloadedTrackId = selectedSideloadedTrackId,
-            statusUpdatesLeft = TRACK_SELECTION_STATUS_UPDATES
+            expiresAt = android.os.SystemClock.elapsedRealtime() + 30_000L
         )
         client.registerCallback(trackSelectionCallback)
+        mainHandler.postDelayed(selectionTick, 1000L)
         applyPendingTrackSelection()
     }
 
+    // A receiver can expose audio first and the manifest's text renditions much later.
+    private val selectionTick = object : Runnable {
+        override fun run() {
+            applyPendingTrackSelection()
+            if (pendingTrackSelection != null) mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
     private fun clearPendingTrackSelection() {
+        mainHandler.removeCallbacks(selectionTick)
         pendingTrackSelection?.client?.unregisterCallback(trackSelectionCallback)
         pendingTrackSelection = null
     }
 
     private fun applyPendingTrackSelection() {
         val pending = pendingTrackSelection ?: return
-        val status = pending.client.mediaStatus ?: return
-        val mediaInfo = status.mediaInfo ?: return
-        if (mediaInfo.contentId != pending.contentId) {
-            // The receiver now plays something else: this choice no longer applies.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now >= pending.expiresAt) {
+            Log.i(TAG, "Cast selection window ended attempts=${pending.attempts}")
             clearPendingTrackSelection()
             return
         }
+        val status = pending.client.mediaStatus ?: return
+        val mediaInfo = status.mediaInfo ?: return
+        if (mediaInfo.contentId != pending.contentId) {
+            if (pending.matched) clearPendingTrackSelection()
+            return
+        }
+        pending.matched = true
         val tracks = mediaInfo.mediaTracks.orEmpty().map { it.toReceiverTrack() }
-        val hasEmbeddedTracks = tracks.any { it.id < SIDELOADED_SUBTITLE_TRACK_ID_BASE }
-        pending.statusUpdatesLeft -= 1
-        if (!hasEmbeddedTracks && pending.statusUpdatesLeft > 0) return
-        clearPendingTrackSelection()
-        val activeIds = chooseCastActiveTrackIds(
-            tracks = tracks,
-            activeTrackIds = status.activeTrackIds?.toList().orEmpty(),
-            preferences = pending.preferences,
-            selectedSideloadedTrackId = pending.selectedSideloadedTrackId
-        ) ?: return
+        if (tracks.isEmpty()) return
+        val active = status.activeTrackIds?.toList().orEmpty()
+        val desired = desiredCastTextId(tracks, pending.preferences, pending.selectedSideloadedTrackId)
+        val activeIds = chooseCastActiveTrackIds(tracks, active, pending.preferences, pending.selectedSideloadedTrackId)
+        if (activeIds == null) {
+            if ((!pending.preferences.subtitlesEnabled || (desired != null && desired in active)) &&
+                tracks.any { it.type == CastReceiverTrackType.AUDIO }) {
+                Log.i(TAG, "Cast selection confirmed text=${desired != null}")
+                clearPendingTrackSelection()
+            }
+            return
+        }
+        if (pending.sending || now < pending.nextAttempt) return
+        if (activeIds != pending.lastChoice) {
+            pending.lastChoice = activeIds
+            pending.attempts = 0
+        }
+        if (pending.attempts >= 4) return
+        // Do not replace an incompletely reported active set (it may contain the playing audio).
+        if (active.any { id -> tracks.none { it.id == id } }) return
+        pending.attempts++
+        pending.nextAttempt = now + 2000L
+        pending.sending = true
         pending.client.setActiveMediaTracks(activeIds.toLongArray()).setResultCallback { result ->
+            pending.sending = false
             if (!result.status.isSuccess) {
                 Log.w(TAG, "Cast track selection failed: ${result.status.statusCode}")
             }
@@ -367,6 +402,7 @@ class CastManager @Inject constructor(
     }
 
     private fun cancelLoad() {
+        clearPendingTrackSelection()
         loadJob?.cancel()
         loadJob = null
     }
@@ -416,7 +452,10 @@ class CastManager @Inject constructor(
                 isLive = request.isLive,
                 startPositionMs = request.startPositionMs,
                 durationMs = source.durationMs,
-                audioLanguage = source.audioLanguage
+                audioLanguage = source.audioLanguage,
+                subtitleLanguage = if (!request.isLive && request.trackPreferences.subtitlesEnabled &&
+                    castableSubtitleTracks(request.subtitleTracks, request.trackPreferences).none { it.selected }
+                ) request.trackPreferences.subtitleLanguage ?: "nl" else null
             )
         )
         var ready = false
@@ -598,8 +637,7 @@ class CastManager @Inject constructor(
         /** The bridge gives up on its own after 25 s; this only guards against a lost state. */
         const val BRIDGE_READY_TIMEOUT_MS = 35_000L
 
-        /** Status updates to wait for embedded tracks before choosing among the side-loaded ones. */
-        const val TRACK_SELECTION_STATUS_UPDATES = 10
+
     }
 }
 

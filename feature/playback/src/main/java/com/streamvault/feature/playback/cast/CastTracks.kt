@@ -87,12 +87,8 @@ internal fun chooseCastActiveTrackIds(
         ?.let { listOf(it.id) }
         ?: active.filter { byId.getValue(it).type == CastReceiverTrackType.AUDIO }.takeIf { it.isNotEmpty() }
         ?: listOfNotNull(audioTracks.firstOrNull()?.id)
-    val text = when {
-        !preferences.subtitlesEnabled -> null
-        selectedSideloadedTrackId != null && selectedSideloadedTrackId in byId -> selectedSideloadedTrackId
-        else -> textTracks.firstOrNull { castLanguagesMatch(it.language, preferences.subtitleLanguage) }?.id
-            ?: textTracks.firstOrNull()?.takeIf { normalizedLanguage(preferences.subtitleLanguage) == null }?.id
-    }
+    val text = desiredCastTextId(textTracks, preferences, selectedSideloadedTrackId)
+        ?: textTracks.firstOrNull { preferences.subtitlesEnabled && it.id in active }?.id
 
     val chosen = keptOthers + audio + listOfNotNull(text)
     return chosen.takeIf { it.toSet() != active.toSet() }
@@ -171,4 +167,17 @@ internal fun shouldConvertCastAudio(
         ?: return previousCastConverted
     if (castUnsupportedAudioFormatName(audio) == null) return false
     return !(preference == CastAudioConversionPreference.KEEP_DOLBY && isDolbyAudioMimeType(audio))
+}
+
+internal fun desiredCastTextId(
+    tracks: List<CastReceiverTrack>,
+    preferences: CastTrackPreferences,
+    sideId: Long?
+): Long? {
+    if (!preferences.subtitlesEnabled) return null
+    val text = tracks.filter { it.type == CastReceiverTrackType.TEXT }
+    if (sideId != null) text.firstOrNull { it.id == sideId }?.let { return it.id }
+    val language = normalizedLanguage(preferences.subtitleLanguage)
+    return text.firstOrNull { castLanguagesMatch(it.language, language ?: "nl") }?.id
+        ?: text.firstOrNull()?.takeIf { language == null }?.id
 }

@@ -103,4 +103,13 @@ class PlayerCastTrackStateTest {
         isSelected = selected,
         subtitleSource = source
     )
+
+    @Test fun dutchFallbackRespectsSelectedLanguageAndExplicitOff() {
+        fun choose(auto: Boolean, selected: Boolean) = applyPhoneTrackState(
+            request.copy(isLive = false), emptyList(), listOf(subtitle("fr", selected)), null, null, auto
+        ).trackPreferences
+        assertThat(choose(true, false).subtitleLanguage).isEqualTo("nl")
+        assertThat(choose(true, true).subtitleLanguage).isEqualTo("fr")
+        assertThat(choose(false, false).subtitlesEnabled).isFalse()
+    }
 }
