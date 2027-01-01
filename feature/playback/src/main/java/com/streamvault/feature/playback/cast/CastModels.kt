@@ -19,8 +19,7 @@ enum class CastStartResult {
 sealed interface CastPlaybackEvent {
     data class MediaLoadSucceeded(
         val title: String,
-        val audioConversion: CastAudioConversion = CastAudioConversion.NONE,
-        val subtitleUnavailable: Boolean = false
+        val audioConversion: CastAudioConversion = CastAudioConversion.NONE
     ) : CastPlaybackEvent
     data class MediaLoadFailed(val title: String?, val statusCode: Int? = null) : CastPlaybackEvent
     data class SessionStartFailed(val errorCode: Int) : CastPlaybackEvent
@@ -52,10 +51,7 @@ class CastAudioBridgeSource(
     val audioLanguage: String?,
     /** Stops the phone's own playback first, so the provider sees a single connection. */
     val releaseLocalPlayback: () -> Unit
-) {
-    /** A local MKV/TS can need HLS remuxing even when the audio itself is supported. */
-    internal var localContainerCompatibilityOnly: Boolean = false
-}
+)
 
 enum class CastPlaybackReportMode {
     NONE,
@@ -67,4 +63,3 @@ sealed interface CastUiEvent {
     data object OpenRouteChooser : CastUiEvent
     data class ShowMessage(val messageResId: Int) : CastUiEvent
 }
-

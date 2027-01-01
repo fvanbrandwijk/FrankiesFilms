@@ -66,7 +66,6 @@ import com.streamvault.feature.catalog.presentation.components.heroEdgeBleed
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
@@ -87,7 +86,6 @@ import com.streamvault.feature.catalog.presentation.components.RowEndCard
 import com.streamvault.feature.catalog.presentation.components.seeAllOnMenuKey
 import com.streamvault.feature.catalog.presentation.components.ChannelCard
 import com.streamvault.feature.catalog.presentation.components.ContinueWatchingMenuActions
-import com.streamvault.feature.catalog.presentation.components.ContinueWatchingRow
 import com.streamvault.feature.catalog.presentation.components.dialogs.ActionMenuDialog
 import com.streamvault.feature.catalog.presentation.components.dialogs.ActionMenuEntry
 import com.streamvault.feature.catalog.presentation.components.MovieCard
@@ -224,7 +222,12 @@ fun DashboardScreen(
             .onGloballyPositioned { initialTargetPlaced = true }
     }
 
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     val orderedSections = rememberDashboardSections(uiState)
+    val resumeRows = remember(
+        orderedSections, localSeriesResume, uiState.continueWatching,
+        uiState.continueWatchingMovies, uiState.continueWatchingSeriesItems
+    ) { DashboardResumeRows(uiState, localSeriesResume, orderedSections) }
     val traktListShelves = remember(uiState.traktListShelves, uiState.homeDashboardShelves) {
         resolveVisibleTraktListShelves(uiState)
     }
@@ -252,18 +255,20 @@ fun DashboardScreen(
             }
         }
     }
-    // Rule 17: the update notice's primary button, else the first Continue Watching card, else the first
-    // Recent Channels card. One requester serves one node, so a shelf only takes the role without a notice.
+    // One initial target per page, including when the first resume group is collapsed.
     val noticeHoldsInitialFocus = uiState.updateNotice != null
-    val initialFocusShelf = if (noticeHoldsInitialFocus || heroTarget != null) {
+    val initialFocusShelf = if (page == 0) {
+        resumeRows.home.firstOrNull()
+    } else if (page == 1 || noticeHoldsInitialFocus || heroTarget != null) {
         null
     } else {
-        orderedSections.firstOrNull { it in ContinueWatchingShelves }
+        resumeRows.all.firstOrNull { it in ContinueWatchingShelves }
             ?: AppHomeDashboardShelf.RECENT_CHANNELS.takeIf { it in orderedSections }
     }
-    // Without a notice or one of those shelves no node carries the requester, so there is nothing to wait for.
-    // While content loads a shelf may still arrive.
-    val hasInitialTarget = provider != null && (noticeHoldsInitialFocus || heroTarget != null || initialFocusShelf != null || uiState.isLoading)
+    val isPhoneLayout = currentAppLayout().isPhone
+    val focusCurrentTab = page != 2 && initialFocusShelf == null
+    val hasInitialTarget = !isPhoneLayout && provider != null &&
+        (focusCurrentTab || noticeHoldsInitialFocus || heroTarget != null || initialFocusShelf != null || uiState.isLoading)
     var initialFocusRequested by remember { mutableStateOf(false) }
 
     // One shot per screen entry: wait until the target card is placed, or the list scrolls to an unfinished rect.
@@ -280,7 +285,6 @@ fun DashboardScreen(
     val homeListState = rememberLazyListState()
     val inputModeManager = LocalInputModeManager.current
     val touchLayout = currentAppLayout() != AppLayout.Tv
-    val isPhoneLayout = currentAppLayout().isPhone
     val hasHero = heroTarget != null
     // The hero is inserted above the shelves after the first layout. With a remote, focus landing on its button
     // scrolls it into view. Under a finger nothing takes focus, so the list is put at its top here. Never on TV.
@@ -327,7 +331,7 @@ fun DashboardScreen(
             if (isPhoneLayout) {
                 DashboardScreenPhone(
                     uiState = uiState,
-                    orderedSections = orderedSections,
+                    resumeRows = resumeRows,
                     heroTarget = heroTarget,
                     listState = homeListState,
                     nowMs = nowMs,
@@ -382,7 +386,6 @@ fun DashboardScreen(
                 return@scaffold
             }
             val presentedSeriesFor: (PlaybackHistory) -> Series? = { history -> uiState.continueWatchingSeries.presentedFor(history) }
-            var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
             val onContinueWatchingItemClick: (PlaybackHistory) -> Unit = { history ->
                 presentedSeriesFor(history)?.let(onSeriesClick) ?: onPlaybackHistoryClick(history)
             }
@@ -403,21 +406,21 @@ fun DashboardScreen(
                 // The hero reaches under the floating bar by itself; without one the rows start below it.
                 contentPadding = PaddingValues(
                     // The portrait layout has no floating bar, so its inset is 0 and the difference would be negative.
-                    top = if (heroTarget != null) 0.dp
+                    top = if (page == 2 && heroTarget != null) 0.dp
                     else (LocalTopBarContentInset.current - FocusOverflowPadding).coerceAtLeast(0.dp),
                     bottom = 28.dp - FocusOverflowPadding
                 ),
                 topClearance = LocalTopBarContentInset.current,
-                edgeBleed = if (heroTarget != null) heroEdgeBleed() else 0.dp,
+                edgeBleed = if (page == 2 && heroTarget != null) heroEdgeBleed() else 0.dp,
                 fadeBackdropAt = fadeBackdropAt
             ) {
                 item(key = "frank_tabs") {
                     Row(Modifier.padding(horizontal = 24.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         listOf("Nederland", "Mijn lijst", "Alles").forEachIndexed { index, label ->
-                            TvButton(onClick = { page = index }, colors = ButtonDefaults.colors(
-                                containerColor = if (page == index) Primary.copy(alpha = 0.60f) else SurfaceElevated,
-                                focusedContainerColor = Primary, contentColor = TextPrimary
-                            )) { Text(label) }
+                            TvButton(
+                                onClick = { page = index },
+                                modifier = if (focusCurrentTab && page == index) initialFocusModifier else Modifier
+                            ) { Text(if (page == index) "✓ $label" else label) }
                         }
                     }
                 }
@@ -432,25 +435,15 @@ fun DashboardScreen(
                     }
                     return@FocusSafeLazyColumn
                 }
-                if (localSeriesResume.isNotEmpty()) item(key = "frank_local_series_resume") {
-                    ContinueWatchingRow(
-                        title = stringResource(R.string.dashboard_continue_watching_series) + " · Downloads",
-                        items = localSeriesResume,
-                        onItemClick = onPlaybackHistoryClick
-                    )
-                }
                 if (page == 0) {
-                    // Episode titles are often just episode numbers/names, not provider category labels.
-                    val resume = uiState.continueWatching.filter { it.contentType != com.streamvault.domain.model.ContentType.SERIES && it.contentType != com.streamvault.domain.model.ContentType.SERIES_EPISODE && com.streamvault.domain.policy.isDutchCatalogCategory(it.title) }
-                    if (resume.isNotEmpty()) item {
-                        ContinueWatchingRow(items = resume, onItemClick = onPlaybackHistoryClick, menu = continueWatchingMenu)
-                    }
-                    if (uiState.continueWatchingSeriesItems.isNotEmpty()) item(key = "frank_continue_series") {
-                        ContinueWatchingRow(
-                            title = stringResource(R.string.dashboard_continue_watching_series),
-                            items = uiState.continueWatchingSeriesItems,
+                    items(resumeRows.home, key = { it.storageValue }) { section ->
+                        DashboardResumeRow(
+                            shelf = section,
+                            items = resumeRows.items(section, onHome = true),
+                            menu = continueWatchingMenu,
                             onItemClick = onPlaybackHistoryClick,
-                            menu = continueWatchingMenu
+                            phone = false,
+                            focusModifier = initialFocusModifier.takeIf { initialFocusShelf == section } ?: Modifier
                         )
                     }
                     if (uiState.nlMovies.isNotEmpty()) item {
@@ -496,7 +489,7 @@ fun DashboardScreen(
                     }
                 }
                 item(key = "stremio_viewing") { stremioContent() }
-                if (uiState.isLoading && orderedSections.isEmpty()) {
+                if (uiState.isLoading && resumeRows.all.isEmpty()) {
                     item(key = "dashboard_loading") {
                         Box(
                             modifier = Modifier
@@ -527,7 +520,7 @@ fun DashboardScreen(
                     }
                 }
                 items(
-                    items = orderedSections,
+                    items = resumeRows.all,
                     key = { it.storageValue },
                     contentType = { it.storageValue }
                 ) { section ->
@@ -575,11 +568,15 @@ fun DashboardScreen(
                         )
                     }
 
-                    AppHomeDashboardShelf.CONTINUE_WATCHING -> ContinueWatchingRow(
-                        items = uiState.continueWatching,
-                        onItemClick = onContinueWatchingItemClick,
+                    AppHomeDashboardShelf.CONTINUE_WATCHING,
+                    AppHomeDashboardShelf.CONTINUE_WATCHING_MOVIES,
+                    AppHomeDashboardShelf.CONTINUE_WATCHING_SERIES -> DashboardResumeRow(
+                        shelf = section,
+                        items = resumeRows.items(section, onHome = false),
                         menu = continueWatchingMenu,
-                        initialFocusModifier = initialFocusModifier.takeIf { initialFocusShelf == section } ?: Modifier
+                        onItemClick = onContinueWatchingItemClick,
+                        phone = false,
+                        focusModifier = initialFocusModifier.takeIf { initialFocusShelf == section } ?: Modifier
                     )
 
                     AppHomeDashboardShelf.PINNED_CATEGORIES -> PinnedCategoriesSection(
@@ -657,22 +654,6 @@ fun DashboardScreen(
                             onClick = { onSeriesClick(series) }
                         )
                     }
-
-                    AppHomeDashboardShelf.CONTINUE_WATCHING_MOVIES -> ContinueWatchingRow(
-                        title = stringResource(R.string.dashboard_continue_watching_movies),
-                        items = uiState.continueWatchingMovies,
-                        onItemClick = onPlaybackHistoryClick,
-                        menu = continueWatchingMenu,
-                        initialFocusModifier = initialFocusModifier.takeIf { initialFocusShelf == section } ?: Modifier
-                    )
-
-                    AppHomeDashboardShelf.CONTINUE_WATCHING_SERIES -> ContinueWatchingRow(
-                        title = stringResource(R.string.dashboard_continue_watching_series),
-                        items = uiState.continueWatchingSeriesItems,
-                        onItemClick = onContinueWatchingItemClick,
-                        menu = continueWatchingMenu,
-                        initialFocusModifier = initialFocusModifier.takeIf { initialFocusShelf == section } ?: Modifier
-                    )
 
                     AppHomeDashboardShelf.TOP_RATED_MOVIES -> CategoryRow(
                         title = stringResource(R.string.dashboard_top_rated_movies),

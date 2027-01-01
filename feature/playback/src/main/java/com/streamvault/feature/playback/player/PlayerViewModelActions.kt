@@ -3,7 +3,6 @@ package com.streamvault.feature.playback.player
 import androidx.lifecycle.viewModelScope
 import com.streamvault.feature.playback.R
 import com.streamvault.domain.model.ContentType
-import com.streamvault.domain.model.CastAudioConversionPreference
 import com.streamvault.domain.model.ExactRecordingAlarmAccessException
 import com.streamvault.domain.model.RecordingRecurrence
 import com.streamvault.domain.model.RecordingRequest
@@ -30,7 +29,6 @@ import com.streamvault.feature.playback.cast.CastPlaybackEvent
 import com.streamvault.feature.playback.cast.CastPlaybackReportMode
 import com.streamvault.feature.playback.cast.CastStartResult
 import com.streamvault.feature.playback.cast.castUnsupportedAudioFormatName
-import com.streamvault.feature.playback.cast.isOnlineVod
 import com.streamvault.feature.playback.cast.shouldConvertCastAudio
 import com.streamvault.feature.playback.cast.toCastBuildFailureMessageRes
 import com.streamvault.feature.playback.cast.toCastPlaybackMessageRes
@@ -39,7 +37,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 fun PlayerViewModel.castCurrentMedia(onRouteSelectionRequired: () -> Unit) {
-    android.util.Log.i("CastTiming", "tap")
     // Only the latest zap's load may run: older ones are cancelled so they cannot finish later.
     val requested = castContentIdentity()
     // Read now, while the phone still plays this item: after a zap its stats belong to the old one.
@@ -68,29 +65,21 @@ fun PlayerViewModel.castCurrentMedia(onRouteSelectionRequired: () -> Unit) {
         }
 
         val streamInfo = (result as PlayerCastRequestResult.Success).streamInfo
-        val conversionPreference = if (request.isOnlineVod) CastAudioConversionPreference.OFF
-            else playerPreferencesCoordinator.castAudioConversionPreference.first()
         val convertAudio = streamInfo != null && shouldConvertCastAudio(
-            preference = conversionPreference,
+            preference = playerPreferencesCoordinator.castAudioConversionPreference.first(),
             audioMimeType = playingAudioMimeType,
             videoMimeType = playingVideoMimeType,
             isLive = request.isLive,
             vodDurationMs = vodDurationMs,
             previousCastConverted = lastCastConvertedAudio
         )
-        // Legacy Cast receivers do not reliably accept MKV/raw TS directly. The existing
-        // AAC/HLS bridge can remux compatible local H.264/H.265 files; keep the real file
-        // as fallback, and respect explicit audio-conversion preferences.
-        val localContainerCompatibility = !request.isLive && isLocalMediaUrl(request.url) &&
-            conversionPreference == CastAudioConversionPreference.CONVERT_UNSUPPORTED &&
-            vodDurationMs != null && playingVideoMimeType in setOf("video/avc", "video/hevc")
-        val bridgeSource = streamInfo?.takeIf { convertAudio || localContainerCompatibility }?.let {
+        val bridgeSource = streamInfo?.takeIf { convertAudio }?.let {
             CastAudioBridgeSource(
                 streamInfo = it,
                 durationMs = vodDurationMs.takeIf { !request.isLive },
                 audioLanguage = audioLanguage,
                 releaseLocalPlayback = ::releaseLocalPlaybackForCast
-            ).apply { localContainerCompatibilityOnly = !convertAudio }
+            )
         }
         // Warn about audio the TV may not play only when the phone does not convert it.
         castUnsupportedAudioFormat = unsupportedAudioFormat.takeIf { bridgeSource == null }
@@ -493,10 +482,6 @@ internal suspend fun PlayerViewModel.buildCastRequest(): CastMediaRequest? {
 }
 
 internal suspend fun PlayerViewModel.buildCastRequestResult(): PlayerCastRequestResult {
-    // Downloads must cast their actual local file, not resolve the provider's original URL.
-    if (currentContentType != ContentType.LIVE && (currentStreamUrl.startsWith("content://", ignoreCase = true) || currentStreamUrl.startsWith("file://", ignoreCase = true))) {
-        return directCastRequest()
-    }
     return when (currentContentType) {
         ContentType.LIVE -> {
             val channel = currentChannel.value
@@ -623,10 +608,7 @@ private fun PlayerViewModel.toPlayerCastRequestResult(
     streamInfo: StreamInfo? = null
 ): PlayerCastRequestResult = when (result) {
     is CastMediaRequestBuildResult.Success ->
-        PlayerCastRequestResult.Success(
-            if (result.request.isOnlineVod) result.request else withPhoneTrackState(result.request),
-            streamInfo
-        )
+        PlayerCastRequestResult.Success(withPhoneTrackState(result.request), streamInfo)
     is CastMediaRequestBuildResult.Unsupported -> PlayerCastRequestResult.Failure(toPlayerCastMessage(result.reason))
 }
 
@@ -647,8 +629,6 @@ internal fun applyPhoneTrackState(
     externalSubtitle: PlayerExternalSubtitle?,
     hlsSegmentContainer: HlsSegmentContainer?
 ): CastMediaRequest {
-    val localSubtitles = !request.isLive && (request.url.startsWith("content://", ignoreCase = true) ||
-        request.url.startsWith("file://", ignoreCase = true))
     val selectedAudio = audioTracks.firstOrNull { it.isSelected }
     val selectedSubtitle = subtitleTracks.firstOrNull { it.isSelected }
     // Only the added file the phone shows right now; a file the user switched away from stays behind.
@@ -668,9 +648,8 @@ internal fun applyPhoneTrackState(
     return request.copy(
         trackPreferences = CastTrackPreferences(
             audioLanguage = selectedAudio?.language?.takeIf { it.isNotBlank() },
-            subtitlesEnabled = localSubtitles || selectedSubtitle != null,
-            subtitleLanguage = subtitleLanguage,
-            preferDutchSubtitles = localSubtitles
+            subtitlesEnabled = selectedSubtitle != null,
+            subtitleLanguage = subtitleLanguage
         ),
         subtitleTracks = listOfNotNull(castExternalSubtitle) + request.subtitleTracks,
         hlsSegmentFormat = request.hlsSegmentFormat ?: when (hlsSegmentContainer) {
@@ -696,5 +675,3 @@ private fun PlayerViewModel.toPlayerCastUnsupportedMessage(request: CastMediaReq
 
 private fun PlayerViewModel.toPlayerCastPlaybackMessage(event: CastPlaybackEvent): String =
     appContext.getString(event.toCastPlaybackMessageRes())
-
-

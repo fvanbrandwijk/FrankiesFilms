@@ -71,8 +71,8 @@
   <string name="continue_watching_title">Ga door met kijken</string>
   <string name="dashboard_channels_format">%1$d kanalen</string>
   <string name="dashboard_continue_watching">Ga door met kijken</string>
-  <string name="dashboard_continue_watching_movies">Ga door met films kijken</string>
-  <string name="dashboard_continue_watching_series">Ga door met series kijken</string>
+  <string name="dashboard_continue_watching_movies">Films verder kijken</string>
+  <string name="dashboard_continue_watching_series">Series verder kijken</string>
   <string name="dashboard_empty_body">Voeg eerst een afspeellijst of Xtream-bron toe. Zodra een provider actief is, zal Home favoriete kanalen weergeven, doorgaan met kijken en nieuwe bibliotheekrijen.</string>
   <string name="dashboard_empty_title">Stel een provider in om het startscherm te ontgrendelen</string>
   <string name="dashboard_favorite_channels">Favoriete kanalen</string>

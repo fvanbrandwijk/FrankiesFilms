@@ -9,7 +9,6 @@ import com.streamvault.player.castbridge.CAST_BRIDGE_PLAYLIST_NAME
 import com.streamvault.player.castbridge.CastBridgeSession
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
-import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -40,9 +39,8 @@ class CastMediaServer internal constructor(
     constructor(@ApplicationContext context: Context) : this({ LanAddressResolver.resolve(context) })
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val documents = ConcurrentHashMap<String, () -> ByteArray?>()
+    private val documents = ConcurrentHashMap<String, ByteArray>()
     private val bridges = ConcurrentHashMap<String, CastBridgeSession>()
-    @Volatile private var localVideo: Pair<String, CastLocalVideo>? = null
     private val slots = Semaphore(MAX_CONCURRENT_CLIENTS)
     private val random = SecureRandom()
     private var socket: ServerSocket? = null
@@ -54,14 +52,7 @@ class CastMediaServer internal constructor(
      * order, or null when there is no local network address to serve from.
      */
     @Synchronized
-    fun publish(webVttDocuments: List<String>): List<String>? =
-        publishSources(webVttDocuments.map { text ->
-            val bytes = text.toByteArray(Charsets.UTF_8)
-            return@map { bytes }
-        })
-
-    @Synchronized
-    internal fun publishSources(webVttDocuments: List<() -> ByteArray?>): List<String>? {
+    fun publish(webVttDocuments: List<String>): List<String>? {
         documents.clear()
         if (webVttDocuments.isEmpty()) {
             stopIfIdle()
@@ -71,26 +62,9 @@ class CastMediaServer internal constructor(
         val port = ensureListening(address) ?: return null
         return webVttDocuments.map { document ->
             val token = newToken()
-            documents[token] = document
+            documents[token] = document.toByteArray(Charsets.UTF_8)
             "http://${hostForUrl(address)}:$port$SUBTITLE_PREFIX$token$SUBTITLE_SUFFIX"
         }
-    }
-
-    /** Publishes only the currently selected download, under a fresh unguessable path. */
-    @Synchronized
-    internal fun publishLocalVideo(video: CastLocalVideo): String? {
-        if (video.size <= 0L) return null
-        val address = addressProvider()?.takeIf { it.isNotBlank() } ?: return null
-        val port = ensureListening(address) ?: return null
-        val token = newToken()
-        localVideo = token to video
-        return "http://${hostForUrl(address)}:$port$LOCAL_VIDEO_PREFIX$token"
-    }
-
-    @Synchronized
-    fun clearLocalVideo() {
-        localVideo = null
-        stopIfIdle()
     }
 
     @Synchronized
@@ -128,12 +102,11 @@ class CastMediaServer internal constructor(
     fun stop() {
         documents.clear()
         bridges.clear()
-        localVideo = null
         closeSocket()
     }
 
     private fun stopIfIdle() {
-        if (documents.isEmpty() && bridges.isEmpty() && localVideo == null) closeSocket()
+        if (documents.isEmpty() && bridges.isEmpty()) closeSocket()
     }
 
     private fun closeSocket() {
@@ -193,11 +166,6 @@ class CastMediaServer internal constructor(
         client.soTimeout = SOCKET_TIMEOUT_MS
         val response = try {
             val request = CompanionHttpParser.read(client.getInputStream(), maxBodyBytes = 0)
-            val path = request.pathAndQuery.substringBefore('?')
-            if (path.startsWith(LOCAL_VIDEO_PREFIX) && request.method in listOf("GET", "HEAD")) {
-                serveLocalVideo(client.getOutputStream(), request.method, path, request.headers["range"])
-                return
-            }
             respondTo(request.method, request.pathAndQuery)
         } catch (e: CompanionRequestException) {
             CastMediaResponse(e.statusCode)
@@ -213,52 +181,6 @@ class CastMediaServer internal constructor(
         }
     }
 
-    /** Stream large videos in bounded chunks; byte ranges enable seek/resume on the TV. */
-    private fun serveLocalVideo(output: OutputStream, method: String, path: String, rangeHeader: String?) {
-        val published = localVideo?.takeIf { path == LOCAL_VIDEO_PREFIX + it.first }
-        if (published == null) {
-            output.write(CastMediaResponse(404).encodeHeader())
-            output.flush()
-            return
-        }
-        val video = published.second
-        val range = try {
-            CastVideoRange.parse(rangeHeader, video.size)
-        } catch (_: IllegalArgumentException) {
-            output.write(CastMediaResponse(416, extraHeaders = "Content-Range: bytes */${video.size}\r\nAccept-Ranges: bytes\r\n").encodeHeader())
-            output.flush()
-            return
-        }
-        val start = range?.start ?: 0L
-        val count = range?.count ?: video.size
-        val headers = buildString {
-            append("Accept-Ranges: bytes\r\n")
-            if (range != null) append("Content-Range: bytes ${range.start}-${range.end}/${video.size}\r\n")
-        }
-        output.write(CastMediaResponse(
-            status = if (range == null) 200 else 206,
-            contentType = video.mimeType,
-            includeBody = false,
-            contentLength = count,
-            extraHeaders = headers
-        ).encodeHeader())
-        output.flush()
-        if (method == "GET") {
-            try {
-                video.copy(start, count, output) { localVideo === published }
-                output.flush()
-            } catch (_: IOException) {
-                // The receiver cancelled a request or the file disappeared. Close this response.
-            } catch (_: SecurityException) {
-                // SAF permission was revoked while casting.
-            } catch (_: IllegalArgumentException) {
-                // The underlying file changed.
-            } catch (_: UnsupportedOperationException) {
-                // The document provider no longer supplies a seekable file.
-            }
-        }
-    }
-
     /** Answers one request. Bridge segments may block briefly while they are being made. */
     internal fun respondTo(method: String, pathAndQuery: String): CastMediaResponse {
         if (method == "OPTIONS") return CastMediaResponse(204)
@@ -267,7 +189,7 @@ class CastMediaServer internal constructor(
         val path = pathAndQuery.substringBefore('?')
         if (path.startsWith(SUBTITLE_PREFIX) && path.endsWith(SUBTITLE_SUFFIX)) {
             val token = path.removePrefix(SUBTITLE_PREFIX).removeSuffix(SUBTITLE_SUFFIX)
-            val body = documents[token]?.invoke() ?: return CastMediaResponse(404)
+            val body = documents[token] ?: return CastMediaResponse(404)
             return CastMediaResponse(200, SUBTITLE_CONTENT_TYPE, body, includeBody)
         }
         if (path.startsWith(BRIDGE_PREFIX)) {
@@ -296,7 +218,6 @@ class CastMediaServer internal constructor(
         const val SUBTITLE_SUFFIX = ".vtt"
         const val SUBTITLE_CONTENT_TYPE = "text/vtt; charset=utf-8"
         const val BRIDGE_PREFIX = "/cast-media/"
-        const val LOCAL_VIDEO_PREFIX = "/cast-local/"
         const val ALL_INTERFACES = "0.0.0.0"
         const val BACKLOG = 16
         /** The receiver fetches the playlist and segments in parallel; segments may wait to be made. */
@@ -310,9 +231,7 @@ internal class CastMediaResponse(
     val status: Int,
     private val contentType: String? = null,
     private val content: ByteArray = ByteArray(0),
-    private val includeBody: Boolean = true,
-    private val contentLength: Long = content.size.toLong(),
-    private val extraHeaders: String = ""
+    private val includeBody: Boolean = true
 ) {
     val body: ByteArray? get() = content.takeIf { status == 200 && includeBody }
 
@@ -320,8 +239,6 @@ internal class CastMediaResponse(
         val reason = when (status) {
             200 -> "OK"
             204 -> "No Content"
-            206 -> "Partial Content"
-            416 -> "Range Not Satisfiable"
             400 -> "Bad Request"
             404 -> "Not Found"
             405 -> "Method Not Allowed"
@@ -329,14 +246,12 @@ internal class CastMediaResponse(
         }
         return buildString {
             append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
-            if (status in listOf(200, 206) && contentType != null) append("Content-Type: ").append(contentType).append("\r\n")
-            append("Content-Length: ").append(if (status in listOf(200, 206)) contentLength else 0).append("\r\n")
-            append(extraHeaders)
+            if (status == 200 && contentType != null) append("Content-Type: ").append(contentType).append("\r\n")
+            append("Content-Length: ").append(if (status == 200) content.size else 0).append("\r\n")
             // The receiver is a web page, so it needs CORS for every file.
             append("Access-Control-Allow-Origin: *\r\n")
             append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
             append("Access-Control-Allow-Headers: *\r\n")
-            append("Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n")
             append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.ISO_8859_1)

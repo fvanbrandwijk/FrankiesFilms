@@ -142,7 +142,7 @@ internal fun Modifier.phoneBleedToScreenEdges(horizontal: Dp): Modifier = layout
  */
 @Composable
 internal fun <T : Any> PhoneShelf(
-    title: String,
+    title: String?,
     items: List<T>,
     key: (T) -> Any,
     modifier: Modifier = Modifier,
@@ -154,7 +154,7 @@ internal fun <T : Any> PhoneShelf(
     val inner = phoneInnerGutter()
     val shellGutter = LocalPhoneContentGutter.current
     Column(modifier = modifier.fillMaxWidth()) {
-        PhoneSectionHeader(
+        if (title != null) PhoneSectionHeader(
             title = title,
             // The card row below reaches a few dp up over this header to leave room for a focused card. The header
             // is kept on top so that "See all" keeps its whole 48dp touch target.

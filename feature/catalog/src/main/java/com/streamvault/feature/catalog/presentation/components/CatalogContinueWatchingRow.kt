@@ -97,7 +97,8 @@ fun ContinueWatchingRow(
     menu: ContinueWatchingMenuActions? = null,
     initialFocusModifier: Modifier = Modifier,
     // Horizontal padding the shell puts around the screen; the row grows into it so cards slide off the screen edge.
-    edgeGutter: Dp = LocalAppSpacing.current.shellHorizontalInset
+    edgeGutter: Dp = LocalAppSpacing.current.shellHorizontalInset,
+    showTitle: Boolean = true
 ) {
     if (items.isEmpty()) return
 
@@ -120,7 +121,7 @@ fun ContinueWatchingRow(
     }
 
     Column(modifier = modifier.fillMaxWidth().suppressParentVerticalScroll()) {
-        Row(
+        if (showTitle) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = RowHeaderTopPadding, bottom = 6.dp),
@@ -150,7 +151,7 @@ fun ContinueWatchingRow(
                     history = history,
                     modifier = if (history.id == items.first().id) initialFocusModifier else Modifier,
                     onClick = { onItemClick(history) },
-                    onLongClick = menu?.let { { menuTarget = history } },
+                    onLongClick = menu?.takeIf { history.id >= 0 }?.let { { menuTarget = history } },
                     focusRequester = remember(history.id) {
                         cardRequesters.getOrPut(history.id) { FocusRequester() }
                     }

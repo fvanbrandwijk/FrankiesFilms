@@ -1,7 +1,5 @@
 package com.streamvault.feature.catalog.presentation.dashboard
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,7 +97,6 @@ private class PhoneHomeActions(
     val onMovieClick: (Movie) -> Unit,
     val onSeriesClick: (Series) -> Unit,
     val onContinueWatchingClick: (PlaybackHistory) -> Unit,
-    val onPlaybackHistoryClick: (PlaybackHistory) -> Unit,
     val requestChannelPlay: (Channel, Boolean) -> Unit,
     val onChannelMenu: (Channel) -> Unit,
     val onDestinationRequested: (AppDestination) -> Unit,
@@ -113,7 +110,7 @@ private class PhoneHomeActions(
 @Composable
 internal fun DashboardScreenPhone(
     uiState: DashboardUiState,
-    orderedSections: List<AppHomeDashboardShelf>,
+    resumeRows: DashboardResumeRows,
     heroTarget: HomeHeroTarget?,
     listState: LazyListState,
     nowMs: Long,
@@ -135,7 +132,6 @@ internal fun DashboardScreenPhone(
     val spacing = LocalAppSpacing.current
     val inner = phoneInnerGutter()
     val provider = uiState.provider
-    val localSeriesResume by viewModel.localSeriesContinueWatching.collectAsStateWithLifecycle()
 
     val presentedSeriesFor: (PlaybackHistory) -> Series? = { history -> uiState.continueWatchingSeries.presentedFor(history) }
     val actions = PhoneHomeActions(
@@ -144,7 +140,6 @@ internal fun DashboardScreenPhone(
         onContinueWatchingClick = { history ->
             presentedSeriesFor(history)?.let(onSeriesClick) ?: onPlaybackHistoryClick(history)
         },
-        onPlaybackHistoryClick = onPlaybackHistoryClick,
         requestChannelPlay = requestChannelPlay,
         onChannelMenu = onChannelMenu,
         onDestinationRequested = onDestinationRequested,
@@ -213,33 +208,14 @@ internal fun DashboardScreenPhone(
             }
             return@FocusSafeLazyColumn
         }
-        if (localSeriesResume.isNotEmpty()) item(key = "frank_local_series_resume") {
-            PhoneContinueWatchingShelf(
-                title = stringResource(R.string.dashboard_continue_watching_series) + " · Downloads",
-                items = localSeriesResume,
-                onItemClick = onPlaybackHistoryClick,
-                menu = null
-            )
-        }
         if (page == 0) {
-            val movieResume = uiState.continueWatching.filter {
-                it.contentType != ContentType.SERIES && it.contentType != ContentType.SERIES_EPISODE &&
-                    com.streamvault.domain.policy.isDutchCatalogCategory(it.title)
-            }
-            if (movieResume.isNotEmpty()) item(key = "frank_movie_resume") {
-                PhoneContinueWatchingShelf(
-                    title = stringResource(R.string.dashboard_continue_watching_movies),
-                    items = movieResume,
+            items(resumeRows.home, key = { it.storageValue }) { section ->
+                DashboardResumeRow(
+                    shelf = section,
+                    items = resumeRows.items(section, onHome = true),
+                    menu = actions.continueWatchingMenu,
                     onItemClick = onPlaybackHistoryClick,
-                    menu = actions.continueWatchingMenu
-                )
-            }
-            if (uiState.continueWatchingSeriesItems.isNotEmpty()) item(key = "frank_series_resume") {
-                PhoneContinueWatchingShelf(
-                    title = stringResource(R.string.dashboard_continue_watching_series),
-                    items = uiState.continueWatchingSeriesItems,
-                    onItemClick = onPlaybackHistoryClick,
-                    menu = actions.continueWatchingMenu
+                    phone = true
                 )
             }
             if (uiState.nlMovies.isNotEmpty()) item(key = "frank_nl_movies") {
@@ -271,7 +247,7 @@ internal fun DashboardScreenPhone(
             }
         }
         item(key = "stremio_viewing") { stremioContent() }
-        if (uiState.isLoading && orderedSections.isEmpty()) {
+        if (uiState.isLoading && resumeRows.all.isEmpty()) {
             item(key = "dashboard_loading") {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = spacing.lg),
@@ -299,11 +275,12 @@ internal fun DashboardScreenPhone(
             }
         }
         items(
-            items = orderedSections,
+            items = resumeRows.all,
             key = { it.storageValue },
             contentType = { it.storageValue },
         ) { section ->
             PhoneHomeShelf(
+                resumeRows = resumeRows,
                 section = section,
                 uiState = uiState,
                 nowMs = nowMs,
@@ -511,6 +488,7 @@ private fun PhoneEmptyDashboard(onAddProvider: () -> Unit, onOpenSettings: () ->
 
 @Composable
 private fun PhoneHomeShelf(
+    resumeRows: DashboardResumeRows,
     section: AppHomeDashboardShelf,
     uiState: DashboardUiState,
     nowMs: Long,
@@ -563,25 +541,14 @@ private fun PhoneHomeShelf(
             }
         }
 
-        AppHomeDashboardShelf.CONTINUE_WATCHING -> PhoneContinueWatchingShelf(
-            title = stringResource(R.string.continue_watching_title),
-            items = uiState.continueWatching,
+        AppHomeDashboardShelf.CONTINUE_WATCHING,
+        AppHomeDashboardShelf.CONTINUE_WATCHING_MOVIES,
+        AppHomeDashboardShelf.CONTINUE_WATCHING_SERIES -> DashboardResumeRow(
+            shelf = section,
+            items = resumeRows.items(section, onHome = false),
+            menu = actions.continueWatchingMenu,
             onItemClick = actions.onContinueWatchingClick,
-            menu = actions.continueWatchingMenu,
-        )
-
-        AppHomeDashboardShelf.CONTINUE_WATCHING_MOVIES -> PhoneContinueWatchingShelf(
-            title = stringResource(R.string.dashboard_continue_watching_movies),
-            items = uiState.continueWatchingMovies,
-            onItemClick = actions.onPlaybackHistoryClick,
-            menu = actions.continueWatchingMenu,
-        )
-
-        AppHomeDashboardShelf.CONTINUE_WATCHING_SERIES -> PhoneContinueWatchingShelf(
-            title = stringResource(R.string.dashboard_continue_watching_series),
-            items = uiState.continueWatchingSeriesItems,
-            onItemClick = actions.onContinueWatchingClick,
-            menu = actions.continueWatchingMenu,
+            phone = true
         )
 
         AppHomeDashboardShelf.PINNED_CATEGORIES -> Column(verticalArrangement = Arrangement.spacedBy(LocalAppSpacing.current.xs)) {
@@ -783,8 +750,7 @@ private fun PhoneShortcutTile(shortcut: DashboardLiveShortcut, onClick: () -> Un
  * long-press menu offers, as a bottom sheet. Removal keeps its confirm step.
  */
 @Composable
-private fun PhoneContinueWatchingShelf(
-    title: String,
+internal fun PhoneContinueWatchingShelf(
     items: List<PlaybackHistory>,
     onItemClick: (PlaybackHistory) -> Unit,
     menu: ContinueWatchingMenuActions?,
@@ -793,11 +759,11 @@ private fun PhoneContinueWatchingShelf(
     var menuTarget by remember { mutableStateOf<PlaybackHistory?>(null) }
     var pendingRemoval by remember { mutableStateOf<PlaybackHistory?>(null) }
 
-    PhoneShelf(title = title, items = items, key = { it.id }) { history ->
+    PhoneShelf(title = null, items = items, key = { it.id }) { history ->
         PhoneContinueWatchingCard(
             history = history,
             onClick = { onItemClick(history) },
-            onMenu = menu?.let { { menuTarget = history } },
+            onMenu = menu?.takeIf { history.id >= 0 }?.let { { menuTarget = history } },
         )
     }
 
